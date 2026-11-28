@@ -518,6 +518,7 @@ def create_app(settings=None, recognizer=None, translator=None):
                         stream = AudioStream(
                             recognizer, connection, room, settings, hub, on_final,
                             capture_id=capture_id, speech_config=speech_settings.snapshot(),
+                            drafts=jobs.draft if settings.live_translation_drafts else None,
                         )
                         await connection.send({"type": "audio.state", "recording": True, **correlated})
                         await hub.broadcast_presence(room.id, exclude=connection)

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, mergeMessages } from './api';
 
+import { applyCaption, voiceTurn } from './captions';
+
 export function useRoom(roomId, onEvent) {
   const [room, setRoom] = useState(null);
   const [messages, setMessages] = useState([]);
@@ -79,6 +81,18 @@ export function useRoom(roomId, onEvent) {
       try { ws = new WebSocket(`${protocol}//${location.host}/ws/rooms/${roomId}${from ? `?from_sequence=${from}` : ''}`); }
       catch { retry(); return; }
       socket.current = ws;
+      const versions = new Map();
+      let live = {};
+      const receiveMessages = items => {
+        for (const message of items) {
+          const id = voiceTurn(message);
+          if (id && message.status !== "pending") {
+            versions.set(id, Infinity);
+            if (live[id]) { live = { ...live }; delete live[id]; }
+          }
+        }
+        setPartials(live); upsert(items);
+      };
       const current = () => active() && socket.current === ws;
       const armWatchdog = () => {
         clearTimeout(watchdog);
@@ -91,19 +105,15 @@ export function useRoom(roomId, onEvent) {
         try { payload = JSON.parse(event.data); } catch { return; }
         if (!payload || typeof payload !== 'object') return;
         if (payload.type === 'room.snapshot') {
-          setRoom(payload.room); upsert(payload.messages); setHasMore(payload.has_more);
+          setRoom(payload.room); receiveMessages(payload.messages); setHasMore(payload.has_more);
           setPresence(payload.presence || []);
           setConnection('connected'); setError(''); retries = 0; armWatchdog();
         } else if (payload.type === 'room.presence') setPresence(payload.members || []);
-        else if (payload.type === 'message.upsert' || payload.type === 'message.ack') upsert([payload.message]);
+        else if (payload.type === 'message.upsert' || payload.type === 'message.ack') receiveMessages([payload.message]);
         else if (payload.type === 'room.members') setRoom(currentRoom => currentRoom && ({ ...currentRoom, members: payload.members }));
         else if (payload.type === 'transcript.partial') {
-          setPartials(currentPartials => {
-            const next = { ...currentPartials };
-            if (payload.text) next[payload.segment_id] = payload;
-            else delete next[payload.segment_id];
-            return next;
-          });
+          live = applyCaption(live, payload, versions);
+          setPartials(live);
         } else if (payload.type === 'ping') {
           armWatchdog();
           try { ws.send(JSON.stringify({ type: 'pong' })); } catch { retry(); return; }

@@ -150,10 +150,17 @@ test('microphone capture can start and stop without text input', async ({ page }
   await page.getByRole('button', { name: 'Bắt đầu nghe', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Dừng micro', exact: true })).toBeVisible();
   await expect(page.locator('textarea[aria-label^="Tin nhắn người "]')).toHaveCount(0);
+  await expect(page.locator('.partial-message').getByText('Xin chào', { exact: true })).toBeVisible();
+  await expect(page.locator('.partial-message').getByText('Hello', { exact: true })).toBeVisible();
+  await expect(page.locator('[data-message-id]')).toHaveCount(0);
   await page.getByRole('button', { name: 'Dừng micro', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Bắt đầu nghe', exact: true })).toBeVisible();
   expect(await page.evaluate(() => window.__audioSource.stream.getTracks().every(track => track.readyState === 'ended'))).toBe(true);
   await page.evaluate(() => window.__audioSource.context.close());
+  await expect(page.locator('[data-message-id]')).toHaveCount(1);
+  await expect(page.locator('.partial-message')).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator('[data-message-id]').getByText('Hello', { exact: true })).toBeVisible();
 });
 
 test('reconnecting socket resyncs missed messages without duplication', async ({ page }) => {

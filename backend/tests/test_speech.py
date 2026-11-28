@@ -107,7 +107,7 @@ async def test_speaker_assignment_and_final_transcription(mode, language, confid
     assert finals == [("segment-1", "Xin chào", expected)]
     expected_language = "en" if mode == "remote" else ("vi", "en")
     assert recognizer.calls[0][1] == expected_language
-    assert sent[-1]["text"] == ""
+    assert sent[-1]["text"] == "Xin chào" and sent[-1]["phase"] == "finalizing"
 
 
 async def test_audio_queue_is_bounded():
@@ -158,7 +158,7 @@ async def test_busy_capture_discards_preview_backlog_but_preserves_finals():
         await stream.stop(flush=False)
     assert finals == ["first"]
     assert len(recognizer.calls) == 2
-    assert all(not payload["text"] for payload in sent)
+    assert [payload["phase"] for payload in sent] == ["finalizing"]
 
 
 @pytest.mark.parametrize("recognizer_class", [NemotronRecognizer])
@@ -202,3 +202,14 @@ async def test_busy_cpu_drops_previews_and_keeps_final_inference_serial(
     assert (await second).text == "second final"
     assert calls == [b"first final", b"second final"]
     assert (await recognizer.transcribe_preview(b"fresh preview", "vi")).text == "fresh preview"
+
+
+def test_turn_closes_on_silence_straddling_asr_boundary():
+    segmenter = AudioSegmenter(vad=MarkedVad())
+    first = segmenter.feed(VOICE * 365 + SILENCE * 35)[-1]
+    assert first.kind == 'final' and not first.ends_turn
+    assert segmenter.feed(SILENCE * 34) == []
+    end, = segmenter.feed(SILENCE)
+    assert end.ends_turn and end.turn_id == first.turn_id and end.pcm == b''
+    next_turn, = segmenter.feed(VOICE * 30 + SILENCE * 70)
+    assert next_turn.turn_id != first.turn_id

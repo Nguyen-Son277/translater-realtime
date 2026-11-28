@@ -7,6 +7,8 @@ from dataclasses import dataclass
 
 import webrtcvad
 
+from app.captions import LiveTurn
+
 logger = logging.getLogger(__name__)
 DRAIN_TIMEOUT = 15.0
 
@@ -88,6 +90,8 @@ class AudioPiece:
     kind: str
     segment_id: str
     pcm: bytes
+    turn_id: str = ""
+    ends_turn: bool = True
 
 
 class AudioSegmenter:
@@ -105,6 +109,8 @@ class AudioSegmenter:
         self.silence = 0
         self.preview_at = 0
         self.segment_id = ""
+        self.turn_id = ""
+        self.continuation = False
 
     def feed(self, data: bytes) -> list[AudioPiece]:
         self.remainder.extend(data)
@@ -114,32 +120,38 @@ class AudioSegmenter:
             del self.remainder[:self.frame_bytes]
             voice = self.vad.is_speech(frame, 16000)
             if not self.frames:
-                if not voice:
+                if not voice and not self.turn_id:
                     self.preroll.append(frame)
                     continue
                 self.frames = list(self.preroll)
                 self.preroll.clear()
                 self.segment_id = str(uuid.uuid4())
+                self.turn_id = self.turn_id or self.segment_id
                 self.preview_at = 0
             self.frames.append(frame)
             self.voiced += int(voice)
             self.silence = 0 if voice else self.silence + 20
             duration = len(self.frames) * 20
             if self.silence >= self.silence_ms or duration >= self.max_ms:
-                final = self.flush_segment()
+                final = self.flush_segment(ends_turn=self.silence >= self.silence_ms)
                 if final:
                     pieces.append(final)
             elif (voice and duration - self.preview_at >= self.preview_ms
                   and self.voiced >= 10):
-                pieces.append(AudioPiece("partial", self.segment_id, b"".join(self.frames)))
+                pieces.append(AudioPiece("partial", self.segment_id, b"".join(self.frames), self.turn_id, False))
                 self.preview_at = duration
         return pieces
 
-    def flush_segment(self) -> AudioPiece | None:
+    def flush_segment(self, ends_turn=True) -> AudioPiece | None:
         result = None
-        if self.frames and self.voiced >= 10:
-            result = AudioPiece("final", self.segment_id, b"".join(self.frames))
-        self.frames, self.voiced, self.silence, self.preview_at = [], 0, 0, 0
+        if self.voiced >= 10 or (self.continuation and (self.voiced or ends_turn)):
+            pcm = b"".join(self.frames) if self.voiced else b""
+            result = AudioPiece("final", self.segment_id, pcm, self.turn_id, ends_turn)
+        if ends_turn or (not result and not self.continuation):
+            self.turn_id, self.silence, self.continuation = "", 0, False
+        elif result:
+            self.continuation = True
+        self.frames, self.voiced, self.preview_at = [], 0, 0
         return result
 
     def flush(self) -> list[AudioPiece]:
@@ -153,10 +165,13 @@ class AudioStream:
     """One bounded stream per capture. Finals take priority over disposable previews."""
 
     def __init__(self, recognizer, connection, room, settings, hub, on_final, capture_id=None,
-                 speech_config=None):
+                 speech_config=None, drafts=None):
         self.recognizer, self.connection, self.room = recognizer, connection, room
         self.settings, self.hub, self.on_final = settings, hub, on_final
         self.capture_id = capture_id
+        self.turn = None
+        self.drafts = drafts
+        self.failed_turn = None
         # Copy interval values once. Admin saves never alter an in-flight capture.
         self.segmenter = AudioSegmenter(
             silence_ms=speech_config.silence_ms if speech_config else settings.speech_silence_ms,
@@ -167,10 +182,7 @@ class AudioStream:
         self.partial = None
         self.wake = asyncio.Event()
         self.stopping = False
-        self.finished = set()
-        self.preview_ids = set()
         self.processing = False
-        self.cleanup_task = None
         self.worker = asyncio.create_task(self.run())
 
     def offer(self, piece):
@@ -192,16 +204,6 @@ class AudioStream:
         for piece in self.segmenter.feed(data):
             self.offer(piece)
 
-    async def preview(self, segment_id, text, speaker=None):
-        if text:
-            self.preview_ids.add(segment_id)
-        else:
-            self.preview_ids.discard(segment_id)
-        await self.hub.broadcast(self.room.id, {
-            "type": "transcript.partial", "segment_id": segment_id, "text": text,
-            "speaker": speaker, "user_id": self.connection.user_id,
-        })
-
     def speaker_for(self, transcript):
         if self.room.mode == "remote":
             return self.connection.side
@@ -217,18 +219,12 @@ class AudioStream:
         if not self.stopping:
             if flush:
                 for piece in self.segmenter.flush():
-                    try:
-                        self.offer(piece)
-                    except OverflowError:
-                        logger.warning("Audio tail rejected: capture queue full, room_id=%s", self.room.id)
+                    # Reserve one final drain slot for the tail. No more audio is
+                    # accepted after detach, so a full queue cannot lose the turn.
+                    self.finals.append(piece)
             self.partial = None
             self.stopping = True
-            self.cleanup_task = asyncio.create_task(self.clear_previews())
             self.wake.set()
-
-    async def clear_previews(self):
-        for segment_id in tuple(self.preview_ids):
-            await self.preview(segment_id, "")
 
     async def run(self):
         while True:
@@ -250,6 +246,9 @@ class AudioStream:
                 # recognizer uses this pair to constrain or validate detection;
                 # unrecognized languages must not be assigned to either speaker.
                 language = (self.room.language_a, self.room.language_b)
+            turn_id = piece.turn_id or piece.segment_id
+            if self.failed_turn == turn_id:
+                continue
             started = time.monotonic()
             self.processing = True
             try:
@@ -260,22 +259,29 @@ class AudioStream:
                     if result is None:
                         continue
                 else:
-                    result = await self.recognizer.transcribe(piece.pcm, language)
-                speaker = self.speaker_for(result)
-                if piece.kind == "final":
-                    if result.text:
-                        await self.on_final(piece.segment_id, result.text, speaker)
-                    self.finished.add(piece.segment_id)
-                    await self.preview(piece.segment_id, "")
-                elif (piece.segment_id not in self.finished
-                      and not any(p.segment_id == piece.segment_id for p in self.finals)
-                      and not self.stopping):
-                    await self.preview(piece.segment_id, result.text, speaker)
+                    result = (await self.recognizer.transcribe(piece.pcm, language)
+                              if piece.pcm else Transcript("", "", 0))
+                commit = piece.kind == "final"
+                ended = commit and piece.ends_turn
+                if not commit and (self.stopping or any(p.segment_id == piece.segment_id for p in self.finals)):
+                    continue
+                if not self.turn:
+                    self.turn = LiveTurn(turn_id, self.room, self.connection.user_id, self.hub, self.drafts)
+                await self.turn.update(result.text, self.speaker_for(result), commit=commit, final=ended)
+                if ended:
+                    if self.turn.text:
+                        await self.on_final(self.turn.id, self.turn.text, self.turn.speaker)
+                    await self.turn.close(clear=not self.turn.text)
+                    self.turn = None
             except asyncio.CancelledError:
                 raise
             except Exception:
                 logger.exception("Speech processing failed: room_id=%s", self.room.id)
-                await self.preview(piece.segment_id, "")
+                if piece.kind == 'final':
+                    self.failed_turn = turn_id
+                    if self.turn:
+                        await self.turn.close(clear=True)
+                        self.turn = None
                 try:
                     correlated = {"capture_id": self.capture_id} if self.capture_id is not None else {}
                     await self.connection.send({"type": "error", "code": "speech_failed",
@@ -286,9 +292,6 @@ class AudioStream:
                 self.processing = False
                 logger.info("Speech kind=%s duration_ms=%d", piece.kind,
                             (time.monotonic() - started) * 1000)
-            # Keep only the latest completed ID; the queue has at most one pending preview.
-            if len(self.finished) > 20:
-                self.finished = {piece.segment_id}
 
     async def stop(self, flush=True):
         self.detach(flush=flush)
@@ -312,6 +315,6 @@ class AudioStream:
             raise
         finally:
             self.finals.clear()
-            if self.cleanup_task:
-                await asyncio.gather(self.cleanup_task, return_exceptions=True)
-            await self.clear_previews()
+            if self.turn:
+                await self.turn.close(clear=True)
+                self.turn = None

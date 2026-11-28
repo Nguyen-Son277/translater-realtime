@@ -255,6 +255,11 @@ export const errorMessages = {
     en: "Translation service returned an invalid response.",
     "zh-CN": "翻译服务返回了无效结果。"
   },
+  "turn_too_long": {
+    vi: "Lượt nói vượt giới hạn dịch. Nguyên văn vẫn được lưu.",
+    en: "This turn exceeds the translation limit. The full transcript has been saved.",
+    "zh-CN": "本次发言超出翻译长度限制。已保存完整原文。"
+  },
   "queue_full": {
     vi: "Đang có nhiều câu chờ dịch.",
     en: "Too many messages in queue for translation.",

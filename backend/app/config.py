@@ -48,6 +48,8 @@ class Settings(BaseSettings):
     translation_api_key: str = Field(default="", repr=False)
     translation_timeout: float = Field(default=45, ge=1, le=300)
     translation_concurrency: int = Field(default=2, ge=1, le=8)
+    live_translation_drafts: bool = False
+    translation_max_voice_chars: int = Field(default=16000, ge=1000, le=128000)
     translation_queue_size: int = Field(default=32, ge=1, le=128)
     speech_enabled: bool = True
     speech_model: str = "nvidia/nemotron-3.5-asr-streaming-0.6b"

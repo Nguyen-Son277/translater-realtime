@@ -48,6 +48,7 @@ export const ERROR_LABELS = {
   timeout: 'Dịch lâu hơn dự kiến, hãy thử lại.',
   unavailable: 'Chưa kết nối được dịch vụ dịch.',
   invalid_response: 'Dịch vụ trả về bản dịch chưa hợp lệ.',
+  turn_too_long: 'Lượt nói vượt giới hạn dịch. Nguyên văn vẫn được lưu.',
   queue_full: 'Đang có nhiều câu chờ dịch.',
   interrupted: 'Việc dịch đã bị gián đoạn.',
 };

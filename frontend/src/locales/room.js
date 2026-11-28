@@ -2,6 +2,8 @@ export const room = {
   vi: {
     "room.speakerLabel": "Người {speaker}",
     "room.unknownSpeaker": "Chưa xác định người nói",
+    "room.draft": "Bản nháp",
+    "room.finalizing": "Đang hoàn tất bản dịch…",
     "room.translating": "Đang dịch…",
     "room.translateErrorFallback": "Chưa dịch được câu này.",
     "room.chooseSpeaker": "Chọn người nói để dịch câu này:",
@@ -56,6 +58,8 @@ export const room = {
   en: {
     "room.speakerLabel": "Person {speaker}",
     "room.unknownSpeaker": "Unknown speaker",
+    "room.draft": "Draft",
+    "room.finalizing": "Finishing translation…",
     "room.translating": "Translating…",
     "room.translateErrorFallback": "Could not translate this message.",
     "room.chooseSpeaker": "Choose a speaker to translate this sentence:",
@@ -110,6 +114,8 @@ export const room = {
   "zh-CN": {
     "room.speakerLabel": "说话人 {speaker}",
     "room.unknownSpeaker": "未确定说话人",
+    "room.draft": "草稿",
+    "room.finalizing": "正在完成翻译…",
     "room.translating": "正在翻译…",
     "room.translateErrorFallback": "未能翻译该句。",
     "room.chooseSpeaker": "选择说话人以翻译该句：",

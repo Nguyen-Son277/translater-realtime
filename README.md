@@ -172,7 +172,7 @@ Micro → AudioWorklet → PCM 16-bit mono 16 kHz → WebSocket
       → gateway Chat Completions → WebSocket + SQLite
 ```
 
-VAD frame 20 ms; mặc định chốt sau **1.400 ms im lặng** hoặc tối đa **8 giây**. Preview mỗi **1 giây** khi bộ suy luận rảnh, không lưu preview. Admin chỉnh ba giá trị tại **Quản trị → Cài đặt hệ thống → Phân đoạn giọng nói** (`/admin/settings`):
+VAD frame 20 ms; mặc định chốt **lượt nói** sau **1.400 ms im lặng** hoặc khi dừng mic. Mốc **8 giây** chỉ chia đoạn xử lý ASR. Preview mỗi **1 giây** khi bộ suy luận rảnh, không lưu preview. Admin chỉnh ba giá trị tại **Quản trị → Cài đặt hệ thống → Phân đoạn giọng nói** (`/admin/settings`):
 
 | Thông số | Mặc định | Khoảng cho phép |
 |---|---:|---:|
@@ -184,7 +184,9 @@ Các giá trị phải là số nguyên, bội số 20 ms; thời gian im lặng
 
 `SPEECH_SILENCE_MS`, `SPEECH_MAX_SEGMENT_MS`, `SPEECH_PREVIEW_MS` chỉ khởi tạo bản ghi lần đầu nếu database chưa có cấu hình. Biến môi trường được chỉ định rõ sẽ ưu tiên hơn mặc định mới khi khởi tạo; sau đó đổi env/restart không ghi đè lựa chọn admin. Tăng thời gian im lặng giúp tránh cắt giữa câu nhưng chờ bản dịch lâu hơn; đoạn dài hơn tăng tải nhận dạng. Preview có thể bị bỏ qua khi máy bận. Thời gian chờ dài cũng có thể gom hai lượt nói khác ngôn ngữ trên micro dùng chung; nên thử trước với tình huống sử dụng thực tế.
 
-**Model có khả năng streaming, nhưng adapter hiện nhận dạng các đoạn VAD/preview độc lập, chưa dùng cache-aware streaming liên tục.** Không chia sẻ cache âm thanh giữa phòng. `confidence` là chỉ báo định tuyến 0/1, không phải xác suất hiệu chuẩn. Cấu hình này không ghép/sửa lại các câu đã chốt hay bổ sung ngữ cảnh cho dịch.
+**Model có khả năng streaming, nhưng adapter hiện nhận dạng các đoạn VAD/preview độc lập, chưa dùng cache-aware streaming liên tục.** Không chia sẻ cache âm thanh giữa phòng. `confidence` là chỉ báo định tuyến 0/1, không phải xác suất hiệu chuẩn. Các đoạn đã nhận dạng của cùng một lượt được ghép theo thứ tự. Bản dịch chính thức dùng toàn bộ lượt đó, không dùng các tin chat trước làm ngữ cảnh.
+
+Để thử phụ đề dịch trong lúc nói, đặt `LIVE_TRANSLATION_DRAFTS=true` trong `.env` và tạo lại backend. Mặc định mẫu triển khai tắt dịch nháp. Mỗi lượt cập nhật tối đa khoảng một lần mỗi 1,5 giây khi lời gốc thay đổi, chiều dịch đã rõ và gateway rảnh. Bản nháp chỉ truyền trong phòng; không lưu vào lịch sử. Với lượt trên 4.000 ký tự, ngừng gọi dịch nháp để giới hạn chi phí. Lượt kết thúc luôn gửi toàn bộ nguyên văn tới yêu cầu dịch mới; nếu quá `TRANSLATION_MAX_VOICE_CHARS` (mặc định 16.000 ký tự), giữ nguyên văn và báo lỗi thay vì cắt câu. Có thể tăng giới hạn cho model phù hợp, khởi động lại backend rồi thử dịch lại.
 
 Mỗi capture có tối đa 4 đoạn chờ; quá tải dừng micro và báo lỗi. Preview bị bỏ qua khi ASR bận, ưu tiên bản chốt. Dừng micro phản hồi ngay; model native đang chạy vẫn phải hoàn tất trước lượt kế tiếp. Hai phiên đã dừng có thể đang xử lý nốt; sau 15 giây yêu cầu huỷ, không chạy chồng suy luận. Dịch có 32 câu chờ, 2 tác vụ song song mặc định. Độ trễ tuỳ CPU/GPU, đoạn nói và gateway; không cam kết dưới một giây.
 

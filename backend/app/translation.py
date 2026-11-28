@@ -77,9 +77,30 @@ class GatewayTranslator:
 class TranslationJobs:
     def __init__(self, database, hub, translator, settings):
         self.database, self.hub, self.translator = database, hub, translator
+        self.max_voice_chars = settings.translation_max_voice_chars
+        self.draft_rooms = set()
+        self.draft_limit = max(1, settings.translation_concurrency - 1)
+        self.single_slot = settings.translation_concurrency == 1
+        self.active_draft = None
         self.limit = settings.translation_queue_size
         self.semaphore = asyncio.Semaphore(settings.translation_concurrency)
         self.tasks: dict[str, asyncio.Task] = {}
+
+    async def draft(self, room_id, text, source, target):
+        # Never queue speculative work behind a final or another room draft.
+        if (self.tasks or self.semaphore.locked() or room_id in self.draft_rooms
+                or len(self.draft_rooms) >= self.draft_limit or not self.translator.configured):
+            return None
+        self.draft_rooms.add(room_id)
+        try:
+            async with self.semaphore:
+                if self.single_slot:
+                    self.active_draft = asyncio.current_task()
+                return await self.translator.translate(text, source, target)
+        finally:
+            self.draft_rooms.discard(room_id)
+            if self.single_slot:
+                self.active_draft = None
 
     async def enqueue(self, message_id: str):
         if message_id in self.tasks:
@@ -87,6 +108,8 @@ class TranslationJobs:
         if len(self.tasks) >= self.limit:
             await self.finish(message_id, error="queue_full")
             return
+        if self.active_draft:
+            self.active_draft.cancel()
         task = asyncio.create_task(self.run(message_id))
         self.tasks[message_id] = task
         task.add_done_callback(lambda _: self.tasks.pop(message_id, None))
@@ -115,6 +138,8 @@ class TranslationJobs:
                     message = db.scalar(select(Message).where(Message.id == message_id))
                     if not message or message.status != "pending":
                         return
+                    if message.source == "voice" and len(message.text) > self.max_voice_chars:
+                        raise TranslationError("turn_too_long")
                     text, source, target = message.text, message.source_language, message.target_language
                 translation = await self.translator.translate(text, source, target)
                 await self.finish(message_id, translation=translation)

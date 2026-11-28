@@ -238,3 +238,75 @@ def test_unknown_voice_waits_for_speaker_before_translation(system, actor):
     translated = wait_message(owner, room_id, "translated")
     assert translated["source_language"] == "en"
     assert translated["translation"] == "Xin chào"
+
+
+@pytest.mark.parametrize('finish', ['silence', 'stop'])
+def test_live_draft_reaches_listener_then_one_full_context_message(system, actor, monkeypatch, finish):
+    from app.speech import Transcript
+    from tests.test_speech import SILENCE, VOICE, MarkedVad
+
+    _, app, translator, recognizer = system
+    app.state.settings.live_translation_drafts = True
+    monkeypatch.setattr('app.speech.webrtcvad.Vad', lambda _: MarkedVad())
+    opening, ending = 'Tôi định đặt bàn', 'nhưng giờ tôi muốn hủy.'
+    async def recognize(pcm, language):
+        return Transcript(opening if pcm.startswith(VOICE) else ending, 'vi', 1)
+    recognizer.transcribe = recognize
+    owner, guest = actor('alice'), actor('bob')
+    room_id = make_room(owner, 'remote')
+    join(owner, guest, room_id)
+    def until(ws, predicate):
+        for _ in range(100):
+            event = ws.receive_json()
+            assert event['type'] not in {'error', 'ping'}, event
+            if predicate(event):
+                return event
+        pytest.fail('Missing event')
+    with owner.socket(room_id) as mic, guest.socket(room_id) as peer:
+        mic.send_json({'type': 'audio.start', 'capture_id': 'mic'})
+        until(mic, lambda e: e['type'] == 'audio.state')
+        mic.send_bytes(VOICE * 50)
+        source = until(peer, lambda e: e.get('text') == opening)
+        draft = until(peer, lambda e: e.get('translation'))
+        assert draft['turn_id'] == source['turn_id'] and draft['version'] > source['version']
+        assert not owner.get(f'/api/rooms/{room_id}/messages').json()['messages']
+        for _ in range(7):
+            mic.send_bytes(VOICE * 50)
+        # The second eight-second segment has a different waveform and transcript.
+        other = b'\x01\x01' * 320
+        for _ in range(8):
+            mic.send_bytes(other * 50)
+        if finish == 'stop':
+            mic.send_json({'type': 'audio.stop', 'capture_id': 'mic'})
+        else:
+            mic.send_bytes(SILENCE * 50)
+            mic.send_bytes(SILENCE * 20)
+        final = until(peer, lambda e: e.get('message', {}).get('status') == 'translated')['message']
+        assert final['client_message_id'] == 'audio:' + draft['turn_id']
+        assert final['text'] == opening + ' ' + ending
+        assert translator.calls[-1] == (final['text'], 'vi', 'en')
+        assert final['translation'] != draft['translation']
+    assert guest.get(f'/api/rooms/{room_id}/messages').json()['messages'] == [final]
+
+
+def test_final_request_is_fresh_even_if_text_matches_last_draft(system, actor, monkeypatch):
+    from tests.test_speech import VOICE, MarkedVad
+
+    _, app, translator, _ = system
+    app.state.settings.live_translation_drafts = True
+    monkeypatch.setattr('app.speech.webrtcvad.Vad', lambda _: MarkedVad())
+    owner = actor('alice')
+    room_id = make_room(owner)
+    with owner.socket(room_id) as ws:
+        ws.send_json({'type': 'audio.start'})
+        ws.send_bytes(VOICE * 50)
+        while True:
+            event = ws.receive_json()
+            assert event['type'] not in {'error', 'ping'}
+            if event.get('translation') == 'Hello':
+                break
+        translator.fail = True
+        ws.send_json({'type': 'audio.stop'})
+        failed = wait_message(owner, room_id, 'error')
+        assert failed['text'] == 'Xin chào' and failed['translation'] is None
+        assert translator.calls == [('Xin chào', 'vi', 'en')] * 2

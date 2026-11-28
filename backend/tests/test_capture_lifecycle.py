@@ -62,7 +62,7 @@ async def test_stopped_streams_are_bounded_across_reconnects_and_drain_once():
     release.set()
     await asyncio.wait_for(hub.close_drains(), 1)
     assert sorted(finals) == [("0", "sentence-0", "A"), ("1", "sentence-1", "A")]
-    assert all(stream.worker.done() and stream.cleanup_task.done() for stream in streams)
+    assert all(stream.worker.done() and stream.turn is None for stream in streams)
     assert hub.can_start_capture(reconnected_a, "remote")
     assert not hub.drains
 
@@ -85,13 +85,17 @@ async def test_drain_timeout_cancels_worker_cleans_previews_and_reports_missing_
 
     recognizer.transcribe = transcribe
     stream = AudioStream(recognizer, a, room(), Settings(_env_file=None), hub, final, "old-id")
-    await stream.preview("old-segment", "pending", "A")
+    stream.recognizer.transcribe_preview = FakeRecognizer().transcribe_preview
+    stream.offer(AudioPiece("partial", "old-segment", b"audio"))
+    async with asyncio.timeout(1):
+        while not any(e.get("text") for e in a.websocket.events):
+            await asyncio.sleep(0)
     stream.offer(AudioPiece("final", "old-segment", b"audio"))
     await asyncio.wait_for(started.wait(), 1)
     hub.drain_capture(a, "remote", stream, flush=False)
     await asyncio.wait_for(hub.close_drains(), 1)
     assert stream.worker.cancelled()
-    assert not stream.preview_ids
+    assert stream.turn is None
     assert not finals
     assert any(event.get("code") == "speech_drain_timeout" and event["capture_id"] == "old-id" for event in a.websocket.events)
     assert any(event.get("segment_id") == "old-segment" and event["text"] == "" for event in a.websocket.events)

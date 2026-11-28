@@ -6,6 +6,7 @@ import { api, ERROR_LABELS, LANGUAGES } from '../api';
 import { useMicrophone } from '../useMicrophone';
 import { invitationWarning } from '../remote';
 import { EmptyConversation, Modal } from '../components';
+import { conversationView } from '../captions';
 import { useRoom } from '../useRoom';
 import { useI18n, LanguageSelector } from '../i18n';
 
@@ -61,7 +62,16 @@ function ConversationPanel({ side, room, messages, partials, onRetry, onAssign, 
       {historyError && <p className="conversation-error">{localizeError(historyError)}</p>}
       {!messages.length && !Object.keys(partials).length && <EmptyConversation language={language} compact={shared} />}
       {messages.map(message => <Message key={message.id} message={message} language={language} room={room} onRetry={onRetry} onAssign={onAssign} />)}
-      {Object.values(partials).map(partial => <div className="partial-message" key={partial.segment_id}><span><AudioLines size={13} /> {partial.speaker ? t('room.listeningSpeaker', { speaker: partial.speaker }) : t('room.listening')}</span><p>{partial.text}</p></div>)}
+      {Object.values(partials).map(partial => {
+        const source = partial.speaker === 'A' ? room.language_a : partial.speaker === 'B' ? room.language_b : undefined;
+        const target = partial.speaker === 'A' ? room.language_b : room.language_a;
+        return <div className="partial-message" key={partial.turn_id || partial.segment_id}>
+          <span><AudioLines size={13} /> {partial.speaker ? t('room.speakerLabel', { speaker: partial.speaker }) + ' · ' : ''}
+            {t(partial.phase === 'finalizing' ? 'room.finalizing' : 'room.listening')}</span>
+          <p lang={source}>{partial.text}</p>
+          {partial.translation && <div className="message-translation"><span className="translation-tag">{t('room.draft')} · {LANGUAGES[target]?.short}</span><p lang={target}>{partial.translation}</p></div>}
+        </div>;
+      })}
     </div>
   </section>;
 }
@@ -126,7 +136,7 @@ export function RoomPage() {
   const connected = connection === 'connected';
   const listening = mic === 'listening';
   const canSpeak = config?.speech === 'ready' && connected;
-  const panelProps = { room, messages: state.messages, partials: state.partials, onRetry: retry, onAssign: assign, hasMore: state.hasMore, loadOlder: state.loadOlder, shared };
+  const panelProps = { room, ...conversationView(state.messages, state.partials), onRetry: retry, onAssign: assign, hasMore: state.hasMore, loadOlder: state.loadOlder, shared };
   const otherSide = room.side === 'A' ? 'B' : 'A';
   const otherMember = room.members.find(member => member.side === otherSide);
   const otherPresence = state.presence.find(member => member.side === otherSide);

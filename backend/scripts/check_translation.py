@@ -37,7 +37,35 @@ async def benchmark(args):
     store = GatewaySettingsStore(database, settings)
     store.initialize()
     translator = GatewayTranslator(settings, store)
-    durations, failures = [], []
+    metrics = {k: [] for k in ("queue_ms", "gateway_ms", "first_text_ms", "final_ms")}
+    failures = []
+    slots = asyncio.Semaphore(settings.translation_concurrency)
+
+    async def measure(iteration, sample, queued):
+        source, target, text = sample
+        async with slots:
+            started = time.perf_counter()
+            first = None
+
+            def progress(prefix):
+                nonlocal first
+                if first is None and prefix.strip():
+                    first = time.perf_counter()
+
+            try:
+                await translator.translate_with_progress(text, source, target, progress)
+            except TranslationError as exc:
+                failures.append(exc.code)
+                print(json.dumps({"source": source, "target": target, "error": exc.code}), flush=True)
+                return
+            end = time.perf_counter()
+        row = {"queue_ms": started - queued, "gateway_ms": end - started,
+               "first_text_ms": (first or end) - queued, "final_ms": end - queued}
+        for k, seconds in row.items():
+            metrics[k].append(seconds * 1000)
+        print(json.dumps({"iteration": iteration, "source": source, "target": target,
+                          **{k: round(v * 1000, 1) for k, v in row.items()}}), flush=True)
+
     try:
         started = time.perf_counter()
         await translator.translate("Xin chào.", "vi", "en")
@@ -46,21 +74,16 @@ async def benchmark(args):
                           "model": store.snapshot().model}), flush=True)
         samples = SAMPLES + (OTHER_SAMPLES if args.all_languages else [])
         for iteration in range(args.repeat):
-            for source, target, text in samples:
-                started = time.perf_counter()
-                try:
-                    result = await translator.translate(text, source, target)
-                    elapsed = (time.perf_counter() - started) * 1000
-                    durations.append(elapsed)
-                    print(json.dumps({"iteration": iteration + 1, "source": source, "target": target,
-                                      "ms": round(elapsed, 1), "translation": result}, ensure_ascii=False), flush=True)
-                except TranslationError as exc:
-                    failures.append(exc.code)
-                    print(json.dumps({"source": source, "target": target, "error": exc.code}), flush=True)
-        ordered = sorted(durations)
-        print(json.dumps({"summary": {"successes": len(durations), "failures": failures,
-                          "median_ms": round(statistics.median(ordered), 1) if ordered else None,
-                          "p95_ms": round(ordered[math.ceil(.95 * len(ordered)) - 1], 1) if ordered else None}}), flush=True)
+            for offset in range(0, len(samples), args.clients):
+                queued = time.perf_counter()
+                await asyncio.gather(*(measure(iteration + 1, sample, queued)
+                                       for sample in samples[offset:offset + args.clients]))
+        summary = {"successes": len(metrics["final_ms"]), "failures": failures, "clients": args.clients}
+        for key, values in metrics.items():
+            ordered = sorted(values)
+            summary[key] = {"median": round(statistics.median(ordered), 1) if ordered else None,
+                            "p95": round(ordered[math.ceil(.95 * len(ordered)) - 1], 1) if ordered else None}
+        print(json.dumps({"summary": summary}), flush=True)
         return bool(failures)
     finally:
         await translator.close()
@@ -70,6 +93,7 @@ async def benchmark(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repeat", type=int, default=3)
+    parser.add_argument("--clients", type=int, choices=(1, 2), default=1)
     parser.add_argument("--all-languages", action="store_true")
     args = parser.parse_args()
     if args.repeat < 1:

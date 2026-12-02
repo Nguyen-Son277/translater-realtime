@@ -69,7 +69,7 @@ function ConversationPanel({ side, room, messages, partials, onRetry, onAssign, 
           <span><AudioLines size={13} /> {partial.speaker ? t('room.speakerLabel', { speaker: partial.speaker }) + ' · ' : ''}
             {t(partial.phase === 'finalizing' ? 'room.finalizing' : 'room.listening')}</span>
           <p lang={source}>{partial.text}</p>
-          {partial.translation && <div className="message-translation"><span className="translation-tag">{t('room.draft')} · {LANGUAGES[target]?.short}</span><p lang={target}>{partial.translation}</p></div>}
+          {partial.translation && <div className="message-translation"><span className="translation-tag">{t(partial.streaming ? 'room.translating' : 'room.draft')} · {LANGUAGES[target]?.short}</span><p lang={target}>{partial.translation}</p></div>}
         </div>;
       })}
     </div>
@@ -136,7 +136,7 @@ export function RoomPage() {
   const connected = connection === 'connected';
   const listening = mic === 'listening';
   const canSpeak = config?.speech === 'ready' && connected;
-  const panelProps = { room, ...conversationView(state.messages, state.partials), onRetry: retry, onAssign: assign, hasMore: state.hasMore, loadOlder: state.loadOlder, shared };
+  const panelProps = { room, ...conversationView(state.messages, state.partials, state.progress), onRetry: retry, onAssign: assign, hasMore: state.hasMore, loadOlder: state.loadOlder, shared };
   const otherSide = room.side === 'A' ? 'B' : 'A';
   const otherMember = room.members.find(member => member.side === otherSide);
   const otherPresence = state.presence.find(member => member.side === otherSide);

@@ -58,7 +58,7 @@ class MessageService:
             result = message_dict(message)
         await self.hub.broadcast(room_id, {"type": "message.upsert", "message": result})
         if result["status"] == "pending":
-            await self.jobs.enqueue(result["id"])
+            await self.jobs.enqueue(result["id"], result["version"])
         return result
 
     async def retry(self, room_id, message_id, user_id, speaker=None):
@@ -82,7 +82,7 @@ class MessageService:
             db.commit()
             result = message_dict(message)
         await self.hub.broadcast(room_id, {"type": "message.upsert", "message": result})
-        await self.jobs.enqueue(message_id)
+        await self.jobs.enqueue(message_id, result["version"])
         return result
 
     def snapshot(self, room_id, user_id, before=None, limit=50):

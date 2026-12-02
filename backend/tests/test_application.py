@@ -247,6 +247,8 @@ def test_live_draft_reaches_listener_then_one_full_context_message(system, actor
 
     _, app, translator, recognizer = system
     app.state.settings.live_translation_drafts = True
+    from app.schemas import SpeechSettingsPatch
+    app.state.speech_settings.patch(SpeechSettingsPatch(revision=0, silence_ms=1400, max_segment_ms=8000, preview_ms=1000))
     monkeypatch.setattr('app.speech.webrtcvad.Vad', lambda _: MarkedVad())
     opening, ending = 'Tôi định đặt bàn', 'nhưng giờ tôi muốn hủy.'
     async def recognize(pcm, language):
@@ -294,6 +296,8 @@ def test_final_request_is_fresh_even_if_text_matches_last_draft(system, actor, m
 
     _, app, translator, _ = system
     app.state.settings.live_translation_drafts = True
+    from app.schemas import SpeechSettingsPatch
+    app.state.speech_settings.patch(SpeechSettingsPatch(revision=0, silence_ms=1400, max_segment_ms=8000, preview_ms=1000))
     monkeypatch.setattr('app.speech.webrtcvad.Vad', lambda _: MarkedVad())
     owner = actor('alice')
     room_id = make_room(owner)

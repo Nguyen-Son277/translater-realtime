@@ -220,3 +220,41 @@ test('history persists and owner can delete the conversation', async ({ page }) 
   await page.getByRole('button', { name: 'Xóa hội thoại', exact: true }).click();
   await expect(page.getByRole('link', { name: /Cà phê cùng bạn/ })).toHaveCount(0);
 });
+
+test('stream prefixes stay in the pending bubble and disappear on disconnect or error', async ({ page }) => {
+  // Keep the real connection/snapshot, but control the order of server updates.
+  let socket;
+  await page.routeWebSocket('**/ws/rooms/**', route => {
+    route.connectToServer();
+    socket = route;
+  });
+  await register(page); await create(page);
+  const room_id = new URL(page.url()).pathname.split('/').pop();
+  const message = { id: 'stream-message', room_id, version: 1, sequence: 1, status: 'pending',
+    source: 'voice', speaker: 'A', client_message_id: 'audio:turn', text: 'Xin chào', source_language: 'vi',
+    target_language: 'en', created_at: new Date().toISOString() };
+  const upsert = delta => socket.send(JSON.stringify({ type: 'message.upsert', message: { ...message, ...delta } }));
+  const progress = (version, seq, translation) => socket.send(JSON.stringify({
+    type: 'translation.progress', room_id, message_id: message.id, version, seq, translation,
+  }));
+  upsert({}); progress(1, 1, 'He');
+  const caption = page.locator('.partial-message');
+  await expect(caption.getByText('He', { exact: true })).toBeVisible();
+  progress(1, 3, 'Hell'); progress(1, 2, 'stale');
+  await expect(caption.getByText('Hell', { exact: true })).toBeVisible();
+  await expect(page.locator('[data-message-id]')).toHaveCount(0);
+  await socket.close({ code: 1000 });
+  await expect(page.getByRole('status')).toContainText('Đang kết nối lại');
+  await expect(caption.locator('.message-translation')).toHaveCount(0);
+  await expect(page.getByRole('status')).toHaveText('Đã kết nối');
+  upsert({ status: 'error', version: 2 }); progress(1, 4, 'late');
+  await expect(caption).toHaveCount(0);
+  const bubble = page.locator('[data-message-id]');
+  await expect(bubble).toHaveCount(1);
+  await expect(bubble.locator('.message-translation')).toHaveCount(0);
+  upsert({ version: 3 }); progress(3, 1, 'Hel'); progress(1, 5, 'late');
+  await expect(caption.getByText('Hel', { exact: true })).toBeVisible();
+  upsert({ status: 'translated', version: 4, translation: 'Hello' }); progress(3, 2, 'late');
+  await expect(caption).toHaveCount(0);
+  await expect(bubble.getByText('Hello', { exact: true })).toBeVisible();
+});

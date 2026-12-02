@@ -103,9 +103,9 @@ SpeechPreviewMs = Annotated[int, Field(strict=True, ge=400, le=5000, multiple_of
 class SpeechSettingsValues(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    silence_ms: SpeechSilenceMs = 1400
-    max_segment_ms: SpeechMaxSegmentMs = 8000
-    preview_ms: SpeechPreviewMs = 1000
+    silence_ms: SpeechSilenceMs = 900
+    max_segment_ms: SpeechMaxSegmentMs = 6000
+    preview_ms: SpeechPreviewMs = 1800
 
     @model_validator(mode="after")
     def valid_intervals(self):

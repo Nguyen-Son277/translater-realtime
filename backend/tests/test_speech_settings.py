@@ -15,7 +15,7 @@ from tests.test_application import make_room
 from tests.test_guest_join import anonymous_join, invitation
 
 BASE = "/api/admin/settings/speech"
-DEFAULTS = {"silence_ms": 1400, "max_segment_ms": 8000, "preview_ms": 1000, "revision": 0}
+DEFAULTS = {"silence_ms": 900, "max_segment_ms": 6000, "preview_ms": 1800, "revision": 0}
 
 
 def test_speech_settings_authorization(system, actor):
@@ -134,7 +134,7 @@ def test_speech_migration_preserves_existing_settings_and_accounts(tmp_path):
     database.engine.dispose()
 
 
-def test_default_capture_translates_both_halves_once_after_one_second_pause(system, actor, monkeypatch):
+def test_default_capture_translates_both_halves_once_after_short_pause(system, actor, monkeypatch):
     from tests.test_speech import SILENCE, VOICE, MarkedVad
 
     _, _, translator, recognizer = system
@@ -156,7 +156,7 @@ def test_default_capture_translates_both_halves_once_after_one_second_pause(syst
         socket.receive_json()
         socket.send_json({"type": "audio.start", "capture_id": "paused-sentence"})
         assert socket.receive_json()["recording"] is True
-        data = VOICE * 100 + SILENCE * 50 + VOICE * 100
+        data = VOICE * 100 + SILENCE * 40 + VOICE * 100
         for start in range(0, len(data), 12800):
             socket.send_bytes(data[start:start + 12800])
         socket.send_json({"type": "audio.stop", "capture_id": "paused-sentence"})
@@ -183,17 +183,17 @@ def test_admin_changes_apply_only_to_next_capture_on_same_websocket(system, acto
         socket.send_json({"type": "audio.start", "capture_id": "first"})
         assert socket.receive_json() == {"type": "audio.state", "recording": True, "capture_id": "first"}
         first = streams[0].segmenter
-        assert (first.silence_ms, first.max_ms, first.preview_ms) == (1400, 8000, 1000)
+        assert (first.silence_ms, first.max_ms, first.preview_ms) == (900, 6000, 1800)
         response = admin.patch(BASE, json={"revision": 0, "silence_ms": 1800,
                                           "max_segment_ms": 10000, "preview_ms": 1200})
         assert response.status_code == 200
-        assert (first.silence_ms, first.max_ms, first.preview_ms) == (1400, 8000, 1000)
+        assert (first.silence_ms, first.max_ms, first.preview_ms) == (900, 6000, 1800)
         socket.send_json({"type": "audio.stop", "capture_id": "first"})
         assert socket.receive_json()["recording"] is False
         socket.send_json({"type": "audio.start", "capture_id": "second"})
         assert socket.receive_json() == {"type": "audio.state", "recording": True, "capture_id": "second"}
         second = streams[1].segmenter
         assert (second.silence_ms, second.max_ms, second.preview_ms) == (1800, 10000, 1200)
-        assert (first.silence_ms, first.max_ms, first.preview_ms) == (1400, 8000, 1000)
+        assert (first.silence_ms, first.max_ms, first.preview_ms) == (900, 6000, 1800)
         socket.send_json({"type": "audio.stop", "capture_id": "second"})
         assert socket.receive_json()["recording"] is False

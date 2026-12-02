@@ -56,8 +56,8 @@ def test_silence_does_not_start_another_preview_while_waiting_to_finalize():
 
 
 @pytest.mark.parametrize("pause_ms", [400, 800, 1000, 1200])
-def test_default_segmentation_keeps_both_halves_across_a_short_pause(pause_ms):
-    segmenter = AudioSegmenter(vad=MarkedVad())
+def test_configured_segmentation_keeps_both_halves_across_a_short_pause(pause_ms):
+    segmenter = AudioSegmenter(vad=MarkedVad(), silence_ms=1400, max_ms=8000, preview_ms=1000)
     data = VOICE * 100 + SILENCE * (pause_ms // 20) + VOICE * 100
     pieces = []
     for start in range(0, len(data), 731):
@@ -71,8 +71,8 @@ def test_default_segmentation_keeps_both_halves_across_a_short_pause(pause_ms):
     assert segmenter.flush() == []
 
 
-def test_default_eight_second_limit_and_stop_preserve_all_voiced_pcm():
-    segmenter = AudioSegmenter(vad=MarkedVad())
+def test_configured_eight_second_limit_and_stop_preserve_all_voiced_pcm():
+    segmenter = AudioSegmenter(vad=MarkedVad(), silence_ms=1400, max_ms=8000, preview_ms=1000)
     pieces = segmenter.feed(VOICE * 650)
     finals = [piece for piece in pieces if piece.kind == "final"]
     assert len(finals) == 1 and finals[0].pcm == VOICE * 400
@@ -205,7 +205,7 @@ async def test_busy_cpu_drops_previews_and_keeps_final_inference_serial(
 
 
 def test_turn_closes_on_silence_straddling_asr_boundary():
-    segmenter = AudioSegmenter(vad=MarkedVad())
+    segmenter = AudioSegmenter(vad=MarkedVad(), silence_ms=1400, max_ms=8000, preview_ms=1000)
     first = segmenter.feed(VOICE * 365 + SILENCE * 35)[-1]
     assert first.kind == 'final' and not first.ends_turn
     assert segmenter.feed(SILENCE * 34) == []
@@ -213,3 +213,10 @@ def test_turn_closes_on_silence_straddling_asr_boundary():
     assert end.ends_turn and end.turn_id == first.turn_id and end.pcm == b''
     next_turn, = segmenter.feed(VOICE * 30 + SILENCE * 70)
     assert next_turn.turn_id != first.turn_id
+
+
+def test_fast_default_closes_at_900_ms_not_before():
+    segmenter = AudioSegmenter(vad=MarkedVad())
+    assert segmenter.feed(VOICE * 15 + SILENCE * 44) == []
+    final, = segmenter.feed(SILENCE)
+    assert final.kind == "final" and final.ends_turn

@@ -1,13 +1,13 @@
-"""Nemotron RNNT adapter for the app's bounded PCM utterances and previews.
-
-This uses segment inference, not persistent cache-aware streaming. Each call is
-independent so encoder state cannot leak between rooms or microphone captures.
-"""
+"""Nemotron segment and optional incremental recognizers."""
+import logging
 import re
 
 import numpy as np
 
+from app.nemotron_stream import StreamState, advance
 from app.speech import SpeechRecognizer, Transcript
+
+logger = logging.getLogger(__name__)
 
 # Explicit locales keep app language codes independent of tokenizer defaults.
 LOCALES = {
@@ -21,6 +21,8 @@ class NemotronRecognizer(SpeechRecognizer):
     def __init__(self, settings):
         super().__init__(settings)
         self.processor = None
+        self.quantized = False
+        self.streaming = getattr(settings, "speech_streaming", False)
 
     def load_sync(self):
         import torch
@@ -31,21 +33,31 @@ class NemotronRecognizer(SpeechRecognizer):
         self.processor = AutoProcessor.from_pretrained(self.settings.speech_model, **options)
         if self.processor.feature_extractor.sampling_rate != 16000:
             raise ValueError("Speech model must accept 16 kHz audio")
-        model = AutoModelForRNNT.from_pretrained(self.settings.speech_model, **options)
-        model.to(self.settings.speech_device)
-        model.eval()
+        def fresh_model():
+            model = AutoModelForRNNT.from_pretrained(self.settings.speech_model, **options)
+            model.to(self.settings.speech_device)
+            model.eval()
+            return model
+
+        model = fresh_model()
+        if self.settings.speech_device == "cpu" and getattr(self.settings, "speech_quantize", False):
+            try:
+                torch.ao.quantization.quantize_dynamic(model, {torch.nn.Linear}, dtype=torch.qint8, inplace=True)
+                self.model = model
+                for language in ("en", None):
+                    self.transcribe_sync(bytes(32000), language)
+                self.quantized = True
+            except Exception:
+                logger.warning("int8 warm-up failed; restoring FP32 checkpoint", exc_info=True)
+                self.model = model = None
+            if model is None:
+                model = fresh_model()
         return model
 
     def transcribe_sync(self, pcm: bytes, language: str | tuple[str, ...] | None) -> Transcript:
         import torch
 
-        allowed = tuple(dict.fromkeys(language)) if isinstance(language, (tuple, list)) else ()
-        if isinstance(language, (tuple, list)):
-            language = allowed[0] if len(allowed) == 1 else None
-        if language == "auto":
-            language = None
-        if language is not None and language not in LOCALES:
-            raise ValueError(f"Unsupported speech language: {language}")
+        language, allowed = self.languages(language)
         if len(pcm) % 2:
             raise ValueError("PCM must contain complete 16-bit samples")
         if not pcm:
@@ -59,8 +71,45 @@ class NemotronRecognizer(SpeechRecognizer):
         inputs = inputs.to(self.model.device, dtype=self.model.dtype)
         with torch.inference_mode():
             output = self.model.generate(**inputs, return_dict_in_generate=True, max_new_tokens=512)
-        raw = self.processor.batch_decode(output.sequences, skip_special_tokens=False)[0]
-        text = self.processor.batch_decode(output.sequences, skip_special_tokens=True)[0].strip()
+        return self.decode(output.sequences, language, allowed)
+
+    @staticmethod
+    def languages(language):
+        allowed = tuple(dict.fromkeys(language)) if isinstance(language, (tuple, list)) else ()
+        if isinstance(language, (tuple, list)):
+            language = allowed[0] if len(allowed) == 1 else None
+        if language == "auto":
+            language = None
+        if language is not None and language not in LOCALES:
+            raise ValueError(f"Unsupported speech language: {language}")
+        return language, allowed
+
+    def stream_sync(self, state, pcm, language, final):
+        if not state.fallback:
+            try:
+                prompt, allowed = self.languages(language)
+                sequences = advance(self.model, self.processor, state, pcm, LOCALES.get(prompt, "auto"), final)
+                return self.decode(sequences, prompt, allowed) if sequences[0] else Transcript("", prompt or "", 0)
+            except Exception:
+                logger.warning("Streaming unavailable; replaying bounded segment", exc_info=True)
+                state.fallback = True
+                self.streaming = False
+        return self.transcribe_sync(pcm, language)
+
+    def new_stream(self):
+        return StreamState() if self.streaming else None
+
+    async def stream_piece(self, state, pcm, language, final):
+        if self.state != "ready":
+            raise RuntimeError("speech_unavailable")
+        if not final and self.semaphore.locked():
+            return None
+        async with self.semaphore:
+            return await self.run_sync(self.stream_sync, state, pcm, language, final)
+
+    def decode(self, sequences, language, allowed):
+        raw = self.processor.batch_decode(sequences, skip_special_tokens=False)[0]
+        text = self.processor.batch_decode(sequences, skip_special_tokens=True)[0].strip()
         # Defensive removal if a tokenizer does not mark language tags as special.
         text = LANGUAGE_TAG.sub("", text).strip()
         tags = LANGUAGE_TAG.findall(raw)

@@ -6,10 +6,10 @@ import { settings } from '../src/locales/settings.js';
 const draft = values => ({ ...SPEECH_DEFAULTS, ...values });
 
 test('speech defaults and integer strings validate without changing input', () => {
-  assert.deepEqual(SPEECH_DEFAULTS, { silence_ms: 1400, max_segment_ms: 8000, preview_ms: 1000 });
-  const input = { silence_ms: '1400', max_segment_ms: '8000', preview_ms: '1000' };
+  assert.deepEqual(SPEECH_DEFAULTS, { silence_ms: 900, max_segment_ms: 6000, preview_ms: 1800 });
+  const input = { silence_ms: '900', max_segment_ms: '6000', preview_ms: '1800' };
   assert.deepEqual(validateSpeechSettings(input), { values: SPEECH_DEFAULTS, errors: {} });
-  assert.equal(input.silence_ms, '1400');
+  assert.equal(input.silence_ms, '900');
 });
 
 test('speech validation rejects empty, non-integer, exponent, and non-step input', () => {

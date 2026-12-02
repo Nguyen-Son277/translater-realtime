@@ -30,14 +30,14 @@ class LiveTurn:
         sides = self.sides | ({side} if text else set())
         speaker = next(iter(sides)) if len(sides) == 1 else None
         direction_changed = speaker != self.speaker
-        if direction_changed:
-            self.translation = ""
-            self.request = None
         self.speaker = speaker
         lang = self.room.language_a if speaker == 'A' else self.room.language_b if speaker == 'B' else None
         separator = '' if lang in {'zh', 'ja'} else ' '
         source = separator.join([*self.parts, text] if text else self.parts)
         changed = self.text != source
+        if changed or direction_changed:
+            self.translation = ""
+            self.request = None
         self.text = source
         if commit and text:
             self.parts.append(text)
@@ -60,12 +60,12 @@ class LiveTurn:
             started = time.monotonic()
             try:
                 result = await self.drafts(self.room.id, text, source, target)
-                if result and not self.closed and self.speaker == speaker:
+                if result and not self.closed and self.speaker == speaker and self.text == text:
                     self.translation = result
                     await self.publish('listening')
             except Exception:
                 logger.info('Draft unavailable for turn_id=%s', self.id)
-            await asyncio.sleep(max(0, 1.5 - (time.monotonic() - started)))
+            await asyncio.sleep(max(0, 1.0 - (time.monotonic() - started)))
 
     def cancel(self):
         self.closed = True

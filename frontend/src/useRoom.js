@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, mergeMessages } from './api';
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { api } from './api';
 
-import { applyCaption, voiceTurn } from './captions';
+import { applyCaption, translationFeed, voiceTurn } from './captions';
 
 export function useRoom(roomId, onEvent) {
   const [room, setRoom] = useState(null);
-  const [messages, setMessages] = useState([]);
+  const [{ messages, progress }, dispatch] = useReducer(translationFeed, null, () => ({ messages: [], progress: new Map() }));
   const [partials, setPartials] = useState({});
   const [presence, setPresence] = useState([]);
   const [connection, setConnection] = useState('connecting');
@@ -20,7 +20,7 @@ export function useRoom(roomId, onEvent) {
   const callback = useRef(onEvent);
   callback.current = onEvent;
   messagesRef.current = messages;
-  const upsert = useCallback(items => setMessages(current => mergeMessages(current, items.filter(item => item.room_id === activeRoomId.current))), []);
+  const upsert = useCallback(items => dispatch({ type: 'upsert', items: items.filter(item => item.room_id === activeRoomId.current) }), []);
 
   useEffect(() => {
     const epoch = {}; roomEpoch.current = epoch;
@@ -30,7 +30,7 @@ export function useRoom(roomId, onEvent) {
       clearTimeout(fetchTimer);
       controller?.abort(); controller = null;
     };
-    setRoom(null); setMessages([]); setPartials({}); setPresence([]);
+    setRoom(null); dispatch({ type: 'reset' }); setPartials({}); setPresence([]);
     messagesRef.current = []; setError(''); setConnection('connecting');
     const active = () => !disposed && !terminal;
     const retireSocket = () => {
@@ -42,14 +42,14 @@ export function useRoom(roomId, onEvent) {
     const finish = (message, expired = false) => {
       terminal = true;
       clearTimeout(timer); cancelAttempt(); retireSocket();
-      setPresence([]); setPartials({}); setConnection('closed'); setError(message);
+      dispatch({ type: 'disconnect' }); setPresence([]); setPartials({}); setConnection('closed'); setError(message);
       callback.current?.({ type: 'disconnected' });
       if (expired) window.dispatchEvent(new Event('session-expired'));
     };
     const retry = () => {
       if (!active()) return;
       clearTimeout(timer); cancelAttempt(); retireSocket();
-      setPresence([]); setPartials({}); setConnection('reconnecting');
+      dispatch({ type: 'disconnect' }); setPresence([]); setPartials({}); setConnection('reconnecting');
       callback.current?.({ type: 'disconnected' });
       const delay = Math.min(1000 * 2 ** Math.min(retries++, 4), 10000);
       timer = setTimeout(connect, delay * (0.8 + Math.random() * 0.2));
@@ -82,7 +82,7 @@ export function useRoom(roomId, onEvent) {
       catch { retry(); return; }
       socket.current = ws;
       const versions = new Map();
-      let live = {};
+      let live = {}, receivedSnapshot = false;
       const receiveMessages = items => {
         for (const message of items) {
           const id = voiceTurn(message);
@@ -105,11 +105,13 @@ export function useRoom(roomId, onEvent) {
         try { payload = JSON.parse(event.data); } catch { return; }
         if (!payload || typeof payload !== 'object') return;
         if (payload.type === 'room.snapshot') {
+          receivedSnapshot = true;
           setRoom(payload.room); receiveMessages(payload.messages); setHasMore(payload.has_more);
           setPresence(payload.presence || []);
           setConnection('connected'); setError(''); retries = 0; armWatchdog();
         } else if (payload.type === 'room.presence') setPresence(payload.members || []);
         else if (payload.type === 'message.upsert' || payload.type === 'message.ack') receiveMessages([payload.message]);
+        else if (payload.type === 'translation.progress' && receivedSnapshot && payload.room_id === roomId) dispatch(payload);
         else if (payload.type === 'room.members') setRoom(currentRoom => currentRoom && ({ ...currentRoom, members: payload.members }));
         else if (payload.type === 'transcript.partial') {
           live = applyCaption(live, payload, versions);
@@ -162,5 +164,5 @@ export function useRoom(roomId, onEvent) {
     if (epoch !== roomEpoch.current) return;
     upsert(page.messages); setHasMore(page.has_more);
   };
-  return { room, messages, partials, presence, connection, error, hasMore, loadOlder, send, sendAudio, upsert, reconnect };
+  return { room, messages, progress, partials, presence, connection, error, hasMore, loadOlder, send, sendAudio, upsert, reconnect };
 }

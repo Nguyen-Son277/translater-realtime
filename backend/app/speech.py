@@ -65,7 +65,10 @@ class SpeechRecognizer:
         return await self.transcribe(pcm, language)
 
     async def infer(self, pcm, language):
-        task = asyncio.create_task(asyncio.to_thread(self.transcribe_sync, pcm, language))
+        return await self.run_sync(self.transcribe_sync, pcm, language)
+
+    async def run_sync(self, func, *args):
+        task = asyncio.create_task(asyncio.to_thread(func, *args))
         try:
             return await asyncio.shield(task)
         except asyncio.CancelledError:
@@ -99,7 +102,7 @@ class AudioSegmenter:
 
     frame_bytes = 640
 
-    def __init__(self, vad=None, silence_ms=1400, max_ms=8000, preview_ms=1000):
+    def __init__(self, vad=None, silence_ms=900, max_ms=6000, preview_ms=1800):
         self.vad = vad or webrtcvad.Vad(2)
         self.silence_ms, self.max_ms, self.preview_ms = silence_ms, max_ms, preview_ms
         self.remainder = bytearray()
@@ -178,6 +181,11 @@ class AudioStream:
             max_ms=speech_config.max_segment_ms if speech_config else settings.speech_max_segment_ms,
             preview_ms=speech_config.preview_ms if speech_config else settings.speech_preview_ms,
         )
+        if getattr(recognizer, "streaming", False):
+            # 320 ms encoder chunks; legacy preview interval is for full replays.
+            self.segmenter.preview_ms = 320
+        self.segment_state = None
+        self.state_id = None
         self.finals = deque()
         self.partial = None
         self.wake = asyncio.Event()
@@ -252,7 +260,16 @@ class AudioStream:
             started = time.monotonic()
             self.processing = True
             try:
-                if piece.kind == "partial":
+                if self.state_id != piece.segment_id:
+                    self.state_id = piece.segment_id
+                    self.segment_state = (self.recognizer.new_stream()
+                                          if getattr(self.recognizer, "streaming", False) else None)
+                if self.segment_state is not None and piece.pcm:
+                    result = await self.recognizer.stream_piece(
+                        self.segment_state, piece.pcm, language, piece.kind == "final")
+                    if result is None:
+                        continue
+                elif piece.kind == "partial":
                     if self.stopping:
                         continue
                     result = await self.recognizer.transcribe_preview(piece.pcm, language)
@@ -289,6 +306,8 @@ class AudioStream:
                 except Exception:
                     pass
             finally:
+                if piece.kind == "final":
+                    self.segment_state = self.state_id = None
                 self.processing = False
                 logger.info("Speech kind=%s duration_ms=%d", piece.kind,
                             (time.monotonic() - started) * 1000)
@@ -314,6 +333,7 @@ class AudioStream:
             await asyncio.gather(self.worker, return_exceptions=True)
             raise
         finally:
+            self.segment_state = self.state_id = None
             self.finals.clear()
             if self.turn:
                 await self.turn.close(clear=True)

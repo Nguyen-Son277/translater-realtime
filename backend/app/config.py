@@ -48,6 +48,9 @@ class Settings(BaseSettings):
     translation_api_key: str = Field(default="", repr=False)
     translation_timeout: float = Field(default=45, ge=1, le=300)
     translation_concurrency: int = Field(default=2, ge=1, le=8)
+    translation_streaming: bool = True
+    speech_streaming: bool = False
+    speech_quantize: bool = False
     live_translation_drafts: bool = False
     translation_max_voice_chars: int = Field(default=16000, ge=1000, le=128000)
     translation_queue_size: int = Field(default=32, ge=1, le=128)
@@ -57,9 +60,9 @@ class Settings(BaseSettings):
     speech_cpu_threads: int = Field(default=4, ge=1, le=64)
     speech_download_root: str = "./models"
     # Seed the durable admin speech settings only when no saved row exists.
-    speech_silence_ms: int = Field(default=1400, ge=200, le=2000, multiple_of=20)
-    speech_max_segment_ms: int = Field(default=8000, ge=1000, le=10000, multiple_of=20)
-    speech_preview_ms: int = Field(default=1000, ge=400, le=5000, multiple_of=20)
+    speech_silence_ms: int = Field(default=900, ge=200, le=2000, multiple_of=20)
+    speech_max_segment_ms: int = Field(default=6000, ge=1000, le=10000, multiple_of=20)
+    speech_preview_ms: int = Field(default=1800, ge=400, le=5000, multiple_of=20)
     language_confidence: float = Field(default=0.60, ge=0, le=1)
     audio_queue_size: int = Field(default=4, ge=1, le=16)
 

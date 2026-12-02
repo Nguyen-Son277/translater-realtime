@@ -82,7 +82,7 @@ Mở **http://localhost:38471**, đăng nhập bằng admin đã cấu hình; **
 
 ## Thiết lập gateway trong admin
 
-Gateway cần nhận `POST /v1/chat/completions` với `model`, `messages`, `temperature: 0`, `stream: false`, trả `choices[0].message.content` dạng chuỗi. URL có hoặc không có hậu tố `/v1`; **không thêm `/chat/completions`**. Chỉ chấp nhận HTTP/HTTPS, không userinfo/query/fragment. Không theo redirect.
+Gateway cần nhận `POST /v1/chat/completions` với `model`, `messages`, `temperature: 0`. Mặc định `TRANSLATION_STREAMING=true`: với SSE, người nghe thấy phần dịch đã sinh thay vì đợi hết câu. Nếu gateway trả JSON, dùng ngay phản hồi đó; nếu gateway báo rõ không hỗ trợ stream, thử lại một lần với `stream: false`. Lỗi xác thực, giới hạn tần suất và luồng đứt giữa chừng không kích hoạt gửi lại. Đặt `TRANSLATION_STREAMING=false` để chỉ dùng JSON. Phản hồi JSON trả `choices[0].message.content` dạng chuỗi. URL có hoặc không có hậu tố `/v1`; **không thêm `/chat/completions`**. Chỉ chấp nhận HTTP/HTTPS, không userinfo/query/fragment. Không theo redirect.
 
 Ví dụ URL trong giao diện admin:
 
@@ -172,21 +172,21 @@ Micro → AudioWorklet → PCM 16-bit mono 16 kHz → WebSocket
       → gateway Chat Completions → WebSocket + SQLite
 ```
 
-VAD frame 20 ms; mặc định chốt **lượt nói** sau **1.400 ms im lặng** hoặc khi dừng mic. Mốc **8 giây** chỉ chia đoạn xử lý ASR. Preview mỗi **1 giây** khi bộ suy luận rảnh, không lưu preview. Admin chỉnh ba giá trị tại **Quản trị → Cài đặt hệ thống → Phân đoạn giọng nói** (`/admin/settings`):
+VAD frame 20 ms; mặc định chốt **lượt nói** sau **900 ms im lặng** hoặc khi dừng mic. Mốc **6 giây** chỉ chia đoạn xử lý ASR. Ở chế độ nhận dạng từng đoạn, preview mỗi **1,8 giây** khi bộ suy luận rảnh, không lưu preview. Admin chỉnh ba giá trị tại **Quản trị → Cài đặt hệ thống → Phân đoạn giọng nói** (`/admin/settings`):
 
 | Thông số | Mặc định | Khoảng cho phép |
 |---|---:|---:|
-| Thời gian im lặng trước khi chốt đoạn | 1.400 ms | 200–2.000 ms |
-| Độ dài tối đa mỗi đoạn âm thanh | 8.000 ms | 1.000–10.000 ms |
-| Khoảng thời gian cập nhật phụ đề tạm | 1.000 ms | 400–5.000 ms |
+| Thời gian im lặng trước khi chốt đoạn | 900 ms | 200–2.000 ms |
+| Độ dài tối đa mỗi đoạn âm thanh | 6.000 ms | 1.000–10.000 ms |
+| Khoảng thời gian cập nhật phụ đề tạm | 1.800 ms | 400–5.000 ms |
 
 Các giá trị phải là số nguyên, bội số 20 ms; thời gian im lặng và preview phải nhỏ hơn độ dài đoạn tối đa. Cấu hình dùng chung toàn hệ thống, lưu trong database, **áp dụng từ lần bật micro tiếp theo**, không cần restart. Phiên đang thu giữ nguyên cấu hình cũ; muốn thử ngay hãy dừng rồi bật lại micro. Nút **Dùng giá trị đề xuất** chỉ điền bản nháp; bấm **Lưu cấu hình giọng nói** để áp dụng.
 
 `SPEECH_SILENCE_MS`, `SPEECH_MAX_SEGMENT_MS`, `SPEECH_PREVIEW_MS` chỉ khởi tạo bản ghi lần đầu nếu database chưa có cấu hình. Biến môi trường được chỉ định rõ sẽ ưu tiên hơn mặc định mới khi khởi tạo; sau đó đổi env/restart không ghi đè lựa chọn admin. Tăng thời gian im lặng giúp tránh cắt giữa câu nhưng chờ bản dịch lâu hơn; đoạn dài hơn tăng tải nhận dạng. Preview có thể bị bỏ qua khi máy bận. Thời gian chờ dài cũng có thể gom hai lượt nói khác ngôn ngữ trên micro dùng chung; nên thử trước với tình huống sử dụng thực tế.
 
-**Model có khả năng streaming, nhưng adapter hiện nhận dạng các đoạn VAD/preview độc lập, chưa dùng cache-aware streaming liên tục.** Không chia sẻ cache âm thanh giữa phòng. `confidence` là chỉ báo định tuyến 0/1, không phải xác suất hiệu chuẩn. Các đoạn đã nhận dạng của cùng một lượt được ghép theo thứ tự. Bản dịch chính thức dùng toàn bộ lượt đó, không dùng các tin chat trước làm ngữ cảnh.
+Mặc định vẫn nhận dạng từng đoạn. `SPEECH_STREAMING=true` thử encoder có cache theo từng đoạn, không xử lý lại các frame đã encode; `SPEECH_QUANTIZE=true` thử int8 riêng trên CPU. Hai tùy chọn đều mặc định tắt. Đo trên cùng bộ mẫu, kiểm tra cả tên riêng, số và chiều dịch trước khi bật cho người dùng. Đổi env cần tạo lại backend. Không chia sẻ cache âm thanh giữa phòng. `confidence` là chỉ báo định tuyến 0/1, không phải xác suất hiệu chuẩn. Các đoạn đã nhận dạng của cùng một lượt được ghép theo thứ tự. Bản dịch chính thức dùng toàn bộ lượt đó, không dùng các tin chat trước làm ngữ cảnh.
 
-Để thử phụ đề dịch trong lúc nói, đặt `LIVE_TRANSLATION_DRAFTS=true` trong `.env` và tạo lại backend. Mặc định mẫu triển khai tắt dịch nháp. Mỗi lượt cập nhật tối đa khoảng một lần mỗi 1,5 giây khi lời gốc thay đổi, chiều dịch đã rõ và gateway rảnh. Bản nháp chỉ truyền trong phòng; không lưu vào lịch sử. Với lượt trên 4.000 ký tự, ngừng gọi dịch nháp để giới hạn chi phí. Lượt kết thúc luôn gửi toàn bộ nguyên văn tới yêu cầu dịch mới; nếu quá `TRANSLATION_MAX_VOICE_CHARS` (mặc định 16.000 ký tự), giữ nguyên văn và báo lỗi thay vì cắt câu. Có thể tăng giới hạn cho model phù hợp, khởi động lại backend rồi thử dịch lại.
+Để thử phụ đề dịch trong lúc nói, đặt `LIVE_TRANSLATION_DRAFTS=true` trong `.env` và tạo lại backend. Mặc định mẫu triển khai tắt dịch nháp. Mỗi lượt cập nhật tối đa khoảng một lần mỗi 1 giây khi lời gốc thay đổi, chiều dịch đã rõ và gateway rảnh. Bản nháp chỉ truyền trong phòng; không lưu vào lịch sử. Với lượt trên 4.000 ký tự, ngừng gọi dịch nháp để giới hạn chi phí. Lượt kết thúc luôn gửi toàn bộ nguyên văn tới yêu cầu dịch mới; nếu quá `TRANSLATION_MAX_VOICE_CHARS` (mặc định 16.000 ký tự), giữ nguyên văn và báo lỗi thay vì cắt câu. Có thể tăng giới hạn cho model phù hợp, khởi động lại backend rồi thử dịch lại.
 
 Mỗi capture có tối đa 4 đoạn chờ; quá tải dừng micro và báo lỗi. Preview bị bỏ qua khi ASR bận, ưu tiên bản chốt. Dừng micro phản hồi ngay; model native đang chạy vẫn phải hoàn tất trước lượt kế tiếp. Hai phiên đã dừng có thể đang xử lý nốt; sau 15 giây yêu cầu huỷ, không chạy chồng suy luận. Dịch có 32 câu chờ, 2 tác vụ song song mặc định. Độ trễ tuỳ CPU/GPU, đoạn nói và gateway; không cam kết dưới một giây.
 
@@ -235,3 +235,5 @@ docker compose exec backend python -c "import urllib.request; print(urllib.reque
 - API user/phòng giữ nguyên: `/api/auth/*`, `/api/admin/accounts`, `/api/rooms`, `/api/config`, `/ws/rooms/{id}`. `/api/config` chỉ trả ngôn ngữ/trạng thái, không URL/key gateway.
 
 Mật khẩu Argon2id; cookie HttpOnly/SameSite=Lax, secure khi HTTPS; session/invite token chỉ lưu digest SHA-256. HTTP/WebSocket kiểm tra origin và membership. Invite token nằm trong fragment để tránh access log. Bí mật gateway chỉ dùng ở backend; mã hoá at-rest không chống được host/container đã bị chiếm quyền.
+
+**Áp dụng cấu hình nhanh cho database Docker đã có:** chạy `docker compose exec backend python -m scripts.apply_speech_profile` để xem và lưu bộ giá trị cũ. Chạy lại với `--revision N` (thay `N` bằng revision vừa đọc) để ghi vào đúng volume đang dùng; nếu người khác vừa lưu, lệnh sẽ không ghi đè. Hoàn tác bằng cách nhập lại ba giá trị cũ trong Quản trị. Không cần xóa volume.

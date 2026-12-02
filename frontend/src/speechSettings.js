@@ -1,4 +1,4 @@
-export const SPEECH_DEFAULTS = Object.freeze({ silence_ms: 1400, max_segment_ms: 8000, preview_ms: 1000 });
+export const SPEECH_DEFAULTS = Object.freeze({ silence_ms: 900, max_segment_ms: 6000, preview_ms: 1800 });
 export const SPEECH_FIELDS = Object.freeze([
   { key: 'silence_ms', min: 200, max: 2000 },
   { key: 'max_segment_ms', min: 1000, max: 10000 },

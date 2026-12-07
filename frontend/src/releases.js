@@ -1,7 +1,62 @@
-export const currentVersion = '1.1.0';
+export const currentVersion = '1.1.1';
 
 // Newest first. Do not invent release dates: add a date only when confirmed.
 export const releases = [{
+  version: '1.1.1',
+  title: {
+    vi: 'Phụ đề realtime mượt hơn, giữ trọn chữ cuối & tối giản giao diện',
+    en: 'Smoother real-time captions, complete final words & cleaner room UI',
+    'zh-CN': '更流畅的实时字幕、完整尾字识别与简洁界面',
+  },
+  features: {
+    vi: [
+      'Phụ đề tạm hiển thị liên tục theo thời gian thực ngay trong lúc đang nói nhờ hàng đợi 2 làn tách biệt bản xem trước và bản chốt.',
+      'Giữ ổn định bản dịch nháp trên khung phụ trong lúc cùng một người đang tiếp tục nói, không còn chớp tắt giữa câu.',
+    ],
+    en: [
+      'Continuous real-time live captions while speaking via a two-lane queue separating previews from final commits.',
+      'Keeps the latest draft translation visible in the live caption box while the same speaker continues talking instead of flashing blank.',
+    ],
+    'zh-CN': [
+      '通过分离预览与定稿的双通道队列，在说话过程中持续实时滚动显示字幕。',
+      '同一说话人继续发言时保持最新草稿译文稳定显示，不再频繁闪烁清空。',
+    ],
+  },
+  improvements: {
+    vi: [
+      'Áp dụng kiến trúc lai: dùng streaming với encoder INT8 khi đang nói và giải mã toàn ngữ cảnh khi chốt câu để vừa nhanh vừa đủ dấu câu.',
+      'Tắt mặc định dịch streaming (SSE) sang phản hồi JSON tiêu chuẩn để tương thích tốt hơn với các gateway dịch không hỗ trợ SSE.',
+      'Gỡ bỏ thanh chọn người nói thủ công A / B thừa thãi ở phòng dùng chung và dọn sạch mã nguồn không còn sử dụng.',
+    ],
+    en: [
+      'Adopted a hybrid ASR pass: INT8-encoder streaming during speech and full-context decoding on finalization for both speed and accurate punctuation.',
+      'Disabled translation SSE streaming by default in favor of standard JSON responses for gateways that do not support streaming.',
+      'Removed the redundant manual A / B speaker switcher in shared rooms and cleaned up unused code.',
+    ],
+    'zh-CN': [
+      '采用混合识别策略：说话时使用 INT8 编码器流式输出，句末使用完整上下文定稿，兼顾速度与标点准确度。',
+      '默认关闭翻译 SSE 流式传输，改用标准 JSON 响应以兼容不支持流式的翻译网关。',
+      '移除共用设备房间多余的手动 A / B 切换栏并清理未使用的代码。',
+    ],
+  },
+  fixes: {
+    vi: [
+      'Khắc phục lỗi phụ đề tạm bị bỏ qua khi gói xem trước kế tiếp đến sớm, khiến chữ trước đây chỉ hiện sau khi nói xong.',
+      'Sửa lỗi mất nửa chữ hoặc mất âm tiết cuối câu bằng cách tăng đệm âm cuối lên 320 ms và chốt câu toàn ngữ cảnh.',
+      'Khắc phục lỗi suy giảm độ chính xác streaming khi lượng tử hóa INT8 bằng cách giữ decoder và joint ở độ chính xác FP32.',
+    ],
+    en: [
+      'Fixed live partial captions being dropped whenever the next preview arrived early, which previously delayed text until after speech ended.',
+      'Fixed clipped final syllables by preserving a 320 ms acoustic tail and running full-context decoding on final commits.',
+      'Fixed streaming accuracy degradation under INT8 quantization by keeping the decoder and joint network in FP32.',
+    ],
+    'zh-CN': [
+      '修复新预览分片提前到达时丢弃实时字幕、导致说完才显示文字的问题。',
+      '通过保留 320 毫秒尾音缓冲并在定稿时执行完整上下文解码，修复句末丢字或半截词问题。',
+      '保持 decoder 与 joint 网络为 FP32 精度，修复 INT8 量化下流式识别准确度下降的问题。',
+    ],
+  },
+}, {
   version: '1.1.0',
   title: {
     vi: 'Tăng tốc nhận diện giọng nói & phân biệt Người A / Người B',
@@ -10,36 +65,33 @@ export const releases = [{
   },
   features: {
     vi: [
-      'Phụ đề gốc và bản dịch nháp cập nhật theo thời gian thực ngay trong lúc đang nói.',
       'Nút Đổi sang Người A / Người B ngay trên câu thoại đã dịch trong phòng dùng chung để đổi chiều và dịch lại chỉ với một chạm.',
       'Thanh sóng âm trên nút micro phản hồi theo âm lượng giọng nói thực tế khi đang thu.',
     ],
     en: [
-      'Real-time source captions and live draft translations updated continuously while speaking.',
       'One-tap Switch to Person A / Person B action on translated messages in shared rooms to flip direction and re-translate.',
       'Live microphone level bars that respond to actual voice input while listening.',
     ],
     'zh-CN': [
-      '说话过程中实时滚动显示原文与草稿译文。',
       '共用设备房间已翻译消息新增一键切换说话人 A / B 按钮，快速纠正方向并重新翻译。',
       '麦克风按钮声波条随实际语音音量实时响应。',
     ],
   },
   improvements: {
     vi: [
-      'Kết hợp nhận diện tăng dần (streaming) với encoder INT8 khi đang nói và chốt câu toàn ngữ cảnh khi dứt lời, vừa chạy chữ realtime nhanh vừa giữ trọn âm tiết cuối và dấu câu.',
+      'Bật mặc định nhận diện tăng dần (streaming) kết hợp lượng tử hóa INT8 trên CPU giúp giảm độ trễ nhận dạng.',
       'Giảm kích thước gói thu âm trình duyệt từ 100 ms xuống 40 ms, thêm bộ đệm mở đầu chống mất chữ đầu câu khi vừa bấm micro vừa nói.',
-      'Tối ưu ngưỡng im lặng đề xuất xuống 560 ms, giữ đệm âm cuối 320 ms để bảo toàn phụ âm cuối và rút ngắn độ trễ dịch nháp.',
+      'Cập nhật ngưỡng im lặng đề xuất xuống 560 ms và rút ngắn độ trễ cập nhật dịch nháp trực tiếp.',
     ],
     en: [
-      'Combined incremental streaming with an INT8 encoder for live captions and full-context decoding on finalization to preserve final syllables and punctuation.',
+      'Enabled incremental streaming recognition with CPU INT8 quantization by default to lower recognition latency.',
       'Reduced browser audio packet size from 100 ms to 40 ms and added a startup pre-buffer to prevent clipping opening syllables.',
-      'Lowered the recommended silence threshold to 560 ms, kept a 320 ms acoustic tail for soft final consonants and sped up live draft updates.',
+      'Lowered the recommended silence threshold to 560 ms and sped up live draft translation updates.',
     ],
     'zh-CN': [
-      '结合增量流式识别与 INT8 编码器输出实时字幕，句末采用完整上下文定稿，兼顾流畅度与尾音、标点完整度。',
+      '默认启用增量流式识别与 CPU INT8 量化以降低识别延迟。',
       '将浏览器音频分包从 100 毫秒降至 40 毫秒，并增加启动预缓冲，避免刚按下麦克风就说话时丢失首字。',
-      '将推荐静音阈值优化为 560 毫秒，保留 320 毫秒尾音缓冲并加快实时草稿更新。',
+      '将推荐静音阈值优化为 560 毫秒，并加快实时草稿翻译更新频率。',
     ],
   },
   fixes: {

@@ -1,5 +1,20 @@
 # Transqora
 
+[Máy chủ mặc định](rust/server/src/main.rs) dùng **Rust (Axum + SQLite)** cho HTTP, WebSocket, phòng hội thoại và điều phối dịch. Bộ nhận dạng Nemotron vẫn dùng PyTorch trong một tiến trình Python riêng. Giao diện React/Vite gọi [Rust qua WebAssembly](frontend/rust/README.md) để xử lý âm thanh và trạng thái hội thoại. Bản FastAPI cũ nằm trong `backend/app` để đối chiếu khi di chuyển dữ liệu.
+
+Để thử riêng mà không chạm vào dữ liệu hiện có, từ thư mục gốc chạy các lệnh sau (cần Rust 1.96+, Node và npm):
+
+```bash
+work_dir=$(mktemp -d)
+DATABASE_URL="sqlite:///$work_dir/app.db" SPEECH_ENABLED=false TRANSQORA_BIND=127.0.0.1:8010 \
+  cargo run --locked --manifest-path rust/server/Cargo.toml
+# Mở terminal thứ hai, từ thư mục gốc:
+(cd frontend && npm ci && VITE_PROXY_TARGET=http://127.0.0.1:8010 npm run dev -- --host 127.0.0.1)
+```
+
+Điền `ADMIN_USERNAME`, `ADMIN_PASSWORD` và `SETTINGS_ENCRYPTION_KEY` trong `.env` theo hướng dẫn bên dưới trước lần chạy đầu. Mở địa chỉ Vite in ra. Chế độ này cho thử tài khoản, phòng và cấu hình mà không tải model. Muốn dùng micro, cài dependency Python bên dưới và bật `SPEECH_ENABLED=true`. Máy chủ tìm `.venv/bin/python` từ thư mục gốc; có thể chỉ định `TRANSQORA_PYTHON` và `TRANSQORA_PYTHONPATH` (thư mục chứa `app/` và `scripts/`).
+
+
 ## Bộ nhận diện thương hiệu
 
 Bộ nhận diện Transqora được phục vụ từ `/brand/` khi triển khai:
@@ -21,7 +36,7 @@ Không đổi tên thư mục checkout, Compose project hoặc volume theo tên 
 
 Tên package frontend là `transqora`; phiên bản đầu tiên vẫn là **1.0.0**. Cookie `songngu_session` được giữ nguyên để tương thích các phiên đăng nhập hiện có. Ngôn ngữ giao diện dùng khóa localStorage `transqora.uiLocale`; khi nâng cấp, lựa chọn từ khóa cũ `songngu.uiLocale` được chuyển sang khóa mới để không làm mất ngôn ngữ người dùng đã chọn.
 
-Ứng dụng web dịch hội thoại hai chiều: dùng chung một điện thoại hoặc mỗi người một điện thoại. React/Vite, FastAPI/WebSocket, SQLite/SQLAlchemy/Alembic. Nhận dạng chạy local bằng [NVIDIA Nemotron 3.5 ASR](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b); dịch văn bản qua gateway tương thích OpenAI. Giao diện hỗ trợ Việt/Anh/Trung.
+Ứng dụng web dịch hội thoại hai chiều: dùng chung một điện thoại hoặc mỗi người một điện thoại. React/Vite, Rust/WebAssembly, Axum/WebSocket và SQLite. Nhận dạng chạy local bằng [NVIDIA Nemotron 3.5 ASR](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b); dịch văn bản qua gateway tương thích OpenAI. Giao diện hỗ trợ Việt/Anh/Trung.
 
 ## Triển khai Docker
 
@@ -136,7 +151,7 @@ docker compose -f compose.yaml -f compose.gpu.yaml exec backend \
   python -c "import torch; print(torch.__version__,torch.version.cuda,torch.cuda.is_available()); print(torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'GPU unavailable')"
 ```
 
-Luôn dùng cả hai file Compose khi tạo lại container GPU. Không tự fallback CPU khi driver/VRAM lỗi. [Dockerfile CPU](<backend/Dockerfile>) dùng [lockfile CPU](<backend/requirements.lock>) và cài torch CPU trước; [Dockerfile GPU](<backend/Dockerfile.gpu>) dùng [lockfile CUDA riêng](<backend/requirements.gpu.lock>). Một lượt suy luận tại một thời điểm để tránh chồng model memory.
+Luôn dùng cả hai file Compose khi tạo lại container GPU. Không tự fallback CPU khi driver/VRAM lỗi. [Dockerfile Rust](<rust/server/Dockerfile>) dùng [lockfile CPU](<backend/requirements.lock>) và cài torch CPU trước; bản build với TORCH_DEVICE=cuda dùng [lockfile CUDA riêng](<backend/requirements.gpu.lock>). Một lượt suy luận tại một thời điểm để tránh chồng model memory.
 
 ## Dữ liệu, nâng cấp và model cache
 
@@ -198,15 +213,19 @@ WebSocket reconnect backoff tối đa 10 giây, lấy lại câu theo ID/sequenc
 python3 -m venv .venv
 .venv/bin/pip install --index-url https://download.pytorch.org/whl/cpu torch==2.15.0
 .venv/bin/pip install -r backend/requirements.lock -r backend/requirements-dev.txt
-# Native đọc env theo working directory: tạo backend/.env từ mẫu,
-# điền ADMIN_*, SETTINGS_ENCRYPTION_KEY, cấu hình cache phù hợp.
-(cd backend && ../.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload)
+# Máy chủ đọc .env ở thư mục gốc; cấu hình ADMIN_* và SETTINGS_ENCRYPTION_KEY.
+cargo run --locked --manifest-path rust/server/Cargo.toml
 (cd frontend && npm ci && npm run dev)
 ```
 
 Vite proxy `/api` và `/ws` tới 127.0.0.1:8000; có thể đổi `VITE_PROXY_TARGET`. Chỉ dùng HTTP localhost trong phát triển; cấu hình URL gateway native trong admin theo host, không dùng hostname Docker.
 
 ```bash
+cargo test --locked --manifest-path rust/server/Cargo.toml
+cargo build --locked --manifest-path rust/server/Cargo.toml
+.venv/bin/python -m pytest rust/server/tests/test_upgrade.py rust/server/tests/test_schema.py
+(cd frontend && npx playwright test -c playwright.rust.config.js)
+# Bộ kiểm thử cho bản Python tham chiếu:
 (cd backend && ../.venv/bin/pytest -q)
 (cd backend && ../.venv/bin/ruff check app tests migrations scripts)
 (cd frontend && npm test && npm run build)
@@ -214,7 +233,7 @@ Vite proxy `/api` và `/ws` tới 127.0.0.1:8000; có thể đổi `VITE_PROXY_T
 .venv/bin/pip check
 ```
 
-E2E dùng backend giả lập riêng, cổng 8009/5179 và database tạm. Không gọi ASR/gateway thật nên không chứng minh độ chính xác hay độ trễ thực tế. Cần nghiệm thu hai điện thoại Wi-Fi/4G qua HTTPS: đăng nhập, link một lần, cả hai chiều ngôn ngữ, micro đồng thời, từ chối/cấp quyền, chuyển nền, mất mạng/reconnect, gateway lỗi/retry và lịch sử.
+Playwright cho Rust chạy binary thật trên cổng 8019/5189, với SQLite tạm và ASR/gateway giả lập. Cấu hình Playwright cũ chạy bản Python riêng trên 8009/5179. Không gọi ASR/gateway thật nên không chứng minh độ chính xác hay độ trễ thực tế. Cần nghiệm thu hai điện thoại Wi-Fi/4G qua HTTPS: đăng nhập, link một lần, cả hai chiều ngôn ngữ, micro đồng thời, từ chối/cấp quyền, chuyển nền, mất mạng/reconnect, gateway lỗi/retry và lịch sử.
 
 ```bash
 # Nhận dạng file thật (không phụ thuộc backend nhận dạng cũ):

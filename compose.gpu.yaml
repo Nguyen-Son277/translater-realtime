@@ -4,8 +4,10 @@
 services:
   backend:
     build:
-      context: ./backend
-      dockerfile: Dockerfile.gpu
+      context: .
+      dockerfile: rust/server/Dockerfile
+      args:
+        TORCH_DEVICE: cuda
     environment:
       SPEECH_ENABLED: "true"
       SPEECH_DEVICE: cuda

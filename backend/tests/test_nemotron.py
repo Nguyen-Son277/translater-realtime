@@ -70,14 +70,37 @@ def test_auto_language_tag_is_used_and_removed(recognizer, language):
     assert (result.language, result.confidence) == ("vi", 1.0)
 
 
-@pytest.mark.parametrize(("raw", "expected"), [
-    ("Bonjour.<fr-FR>", "fr"), ("Hello.", ""), ("Speech.<xx-XX>", "xx"),
+@pytest.mark.parametrize(("raw", "clean", "expected"), [
+    ("Bonjour.<fr-FR>", "Bonjour.", "fr"),
+    ("OK.", "OK.", ""),
+    ("Speech.<xx-XX>", "Speech.", "xx"),
 ])
-def test_unrecognized_or_out_of_room_tag_does_not_guess_a_speaker(recognizer, raw, expected):
+def test_unrecognized_or_out_of_room_tag_does_not_guess_a_speaker(recognizer, raw, clean, expected):
     recognizer.processor.raw = raw
+    recognizer.processor.clean = clean
     result = recognizer.transcribe_sync(b"\x00\x00" * 320, ("vi", "en"))
     assert result.language == expected
     assert result.confidence == 0.0
+
+
+@pytest.mark.parametrize(("raw", "clean", "allowed", "expected"), [
+    # Missing language tags on partials / short utterances fall back to script & lexical ID.
+    ("你好，请问", "你好，请问", ("vi", "zh"), "zh"),
+    ("Xin chào bạn", "Xin chào bạn", ("vi", "zh"), "vi"),
+    ("Xin chào", "Xin chào", ("vi", "en"), "vi"),
+    ("Hello, how are you?", "Hello, how are you?", ("vi", "en"), "en"),
+    # Strong script evidence overrides a contradictory out-of-room ASR tag.
+    ("你好<en-US>", "你好", ("vi", "zh"), "zh"),
+    ("Cảm ơn bạn<en-US>", "Cảm ơn bạn", ("vi", "zh"), "vi"),
+    # Multiple tags prefer the in-room tag instead of blindly picking the last tag.
+    ("Alo<vi-VN> ok<en-US>", "Alo ok", ("vi", "zh"), "vi"),
+])
+def test_hybrid_language_detection_resolves_shared_room_speakers(recognizer, raw, clean, allowed, expected):
+    recognizer.processor.raw = raw
+    recognizer.processor.clean = clean
+    result = recognizer.transcribe_sync(b"\x00\x00" * 320, allowed)
+    assert result.language == expected
+    assert result.confidence == 1.0
 
 
 def test_output_is_bounded_and_language_tags_are_not_shown(recognizer):

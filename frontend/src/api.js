@@ -1,3 +1,5 @@
+import { roomReduce } from './web-core.js';
+
 export class ApiError extends Error {
   constructor(message, status) {
     super(message);
@@ -59,9 +61,5 @@ export function newClientId() {
 }
 
 export function mergeMessages(current, incoming) {
-  const result = new Map(current.map(item => [item.id, item]));
-  for (const item of incoming) {
-    if (!result.has(item.id) || result.get(item.id).version <= item.version) result.set(item.id, item);
-  }
-  return [...result.values()].sort((a, b) => a.sequence - b.sequence);
+  return roomReduce('merge', { messages: current, items: incoming });
 }

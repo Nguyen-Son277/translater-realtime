@@ -1,6 +1,8 @@
 services:
   backend:
-    build: ./backend
+    build:
+      context: .
+      dockerfile: rust/server/Dockerfile
     restart: unless-stopped
     # Deliberately scoped: tunnel credentials never enter the application.
     environment:
@@ -13,9 +15,9 @@ services:
       TRANSLATION_MODEL: ${TRANSLATION_MODEL:-}
       TRANSLATION_API_KEY: ${TRANSLATION_API_KEY:-}
       TRANSLATION_STREAMING: ${TRANSLATION_STREAMING:-true}
-      SPEECH_STREAMING: ${SPEECH_STREAMING:-false}
-      SPEECH_QUANTIZE: ${SPEECH_QUANTIZE:-false}
-      LIVE_TRANSLATION_DRAFTS: ${LIVE_TRANSLATION_DRAFTS:-false}
+      SPEECH_STREAMING: ${SPEECH_STREAMING:-true}
+      SPEECH_QUANTIZE: ${SPEECH_QUANTIZE:-true}
+      LIVE_TRANSLATION_DRAFTS: ${LIVE_TRANSLATION_DRAFTS:-true}
       TRANSLATION_MAX_VOICE_CHARS: ${TRANSLATION_MAX_VOICE_CHARS:-16000}
       TRANSLATION_TIMEOUT: ${TRANSLATION_TIMEOUT:-45}
       TRANSLATION_CONCURRENCY: ${TRANSLATION_CONCURRENCY:-2}
@@ -31,9 +33,9 @@ services:
       SPEECH_DOWNLOAD_ROOT: /models
       HF_HOME: /models/huggingface
       # Initial seed only; subsequent changes are managed in the admin UI.
-      SPEECH_SILENCE_MS: ${SPEECH_SILENCE_MS:-900}
+      SPEECH_SILENCE_MS: ${SPEECH_SILENCE_MS:-560}
       SPEECH_MAX_SEGMENT_MS: ${SPEECH_MAX_SEGMENT_MS:-6000}
-      SPEECH_PREVIEW_MS: ${SPEECH_PREVIEW_MS:-1800}
+      SPEECH_PREVIEW_MS: ${SPEECH_PREVIEW_MS:-800}
       LANGUAGE_CONFIDENCE: ${LANGUAGE_CONFIDENCE:-0.60}
       AUDIO_QUEUE_SIZE: ${AUDIO_QUEUE_SIZE:-4}
     extra_hosts:

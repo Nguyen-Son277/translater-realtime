@@ -2,17 +2,34 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { MicrophoneCapture } from './audio';
 import { newClientId } from './api';
 
+const MAX_PREBUFFER_PACKETS = 15; // ~600 ms at 40 ms per packet
+
 // One session owns the browser capture and every asynchronous callback it creates.
-export function useMicrophone({ roomId, send, sendAudio, reconnect }) {
+export function useMicrophone({ roomId, shared = false, send, sendAudio, reconnect }) {
   const [mic, setMic] = useState('idle');
   const [notice, setNotice] = useState('');
+  const [speaker, setSpeakerState] = useState('auto');
+  const [level, setLevel] = useState(0);
   const session = useRef(null);
   const stopRef = useRef(null);
+  const speakerRef = useRef('auto');
+  speakerRef.current = speaker;
+
+  useEffect(() => {
+    setSpeakerState('auto');
+    speakerRef.current = 'auto';
+  }, [roomId]);
+
   const release = useCallback(current => {
     clearTimeout(current.timer);
     current.allowed = false;
+    current.prebuffer = [];
     void current.capture.stop();
-    if (session.current === current) { session.current = null; setMic('idle'); }
+    if (session.current === current) {
+      session.current = null;
+      setMic('idle');
+      setLevel(0);
+    }
   }, []);
 
   const stop = useCallback(async (notify = true) => {
@@ -20,10 +37,11 @@ export function useMicrophone({ roomId, send, sendAudio, reconnect }) {
     if (!current) return;
     if (!notify) { release(current); return; }
     if (current.phase === 'stopping') return;
-    current.phase = 'stopping'; setMic('stopping'); clearTimeout(current.timer);
+    current.phase = 'stopping'; setMic('stopping'); setLevel(0); clearTimeout(current.timer);
     // Flush only the active session; no frames are buffered for replay after reconnect.
     await current.capture.stop({ flush: current.allowed });
     current.allowed = false;
+    current.prebuffer = [];
     if (session.current !== current) return;
     if (!current.requested) { release(current); return; }
     if (!send({ type: 'audio.stop', capture_id: current.id })) {
@@ -37,6 +55,16 @@ export function useMicrophone({ roomId, send, sendAudio, reconnect }) {
     }, 5000);
   }, [release, send, reconnect]);
   stopRef.current = stop;
+
+  const setSpeaker = useCallback(next => {
+    const normalized = next === 'A' || next === 'B' ? next : 'auto';
+    setSpeakerState(normalized);
+    speakerRef.current = normalized;
+    const current = session.current;
+    if (shared && current && current.phase === 'listening' && current.allowed) {
+      send({ type: 'audio.speaker', capture_id: current.id, speaker: normalized });
+    }
+  }, [shared, send]);
 
   const handleEvent = useCallback(event => {
     if (event.type === 'disconnected') {
@@ -58,20 +86,60 @@ export function useMicrophone({ roomId, send, sendAudio, reconnect }) {
       if (!current) return;
       if (!event.recording) { release(current); return; }
       if (current.phase !== 'starting') return;
-      clearTimeout(current.timer); current.allowed = true; current.phase = 'listening'; setMic('listening');
+      clearTimeout(current.timer);
+      current.allowed = true;
+      current.phase = 'listening';
+      setMic('listening');
+      // Drain packets captured during the audio.start handshake so opening syllables are never clipped.
+      const queued = current.prebuffer;
+      current.prebuffer = [];
+      for (const packet of queued) {
+        if (!sendAudio(packet)) {
+          current.allowed = false;
+          release(current);
+          reconnect();
+          setNotice('Micro đã dừng vì mạng chậm. Âm thanh chưa gửi không được phát lại; hãy kết nối lại rồi nói lại.');
+          return;
+        }
+      }
+      if (shared && speakerRef.current !== current.initialSpeaker) {
+        send({ type: 'audio.speaker', capture_id: current.id, speaker: speakerRef.current });
+      }
     } else if (event.type === 'error') {
       setNotice(event.detail);
       if (current && ['speech_unavailable', 'capture_in_use', 'audio_queue_full', 'audio_not_started', 'invalid_audio', 'capture_busy'].includes(event.code)) release(current);
     }
-  }, [release]);
+  }, [release, sendAudio, reconnect, shared, send]);
 
-  const start = useCallback(async () => {
+  const start = useCallback(async (overrideSpeaker) => {
     if (session.current) return;
-    const current = { id: newClientId(), capture: new MicrophoneCapture(), phase: 'starting', allowed: false, requested: false };
+    const chosen = overrideSpeaker === 'A' || overrideSpeaker === 'B' || overrideSpeaker === 'auto'
+      ? overrideSpeaker
+      : speakerRef.current;
+    if (chosen !== speakerRef.current) {
+      setSpeakerState(chosen);
+      speakerRef.current = chosen;
+    }
+    const current = {
+      id: newClientId(),
+      capture: new MicrophoneCapture(),
+      phase: 'starting',
+      allowed: false,
+      requested: false,
+      initialSpeaker: chosen,
+      prebuffer: [],
+    };
     session.current = current; setNotice(''); setMic('starting');
     try {
       await current.capture.start(buffer => {
-        if (session.current !== current || !current.allowed) return;
+        if (session.current !== current) return;
+        if (!current.allowed) {
+          if (current.phase === 'starting') {
+            if (current.prebuffer.length >= MAX_PREBUFFER_PACKETS) current.prebuffer.shift();
+            current.prebuffer.push(buffer);
+          }
+          return;
+        }
         if (!sendAudio(buffer)) {
           current.allowed = false;
           release(current);
@@ -83,10 +151,15 @@ export function useMicrophone({ roomId, send, sendAudio, reconnect }) {
         if (session.current !== current) return;
         void stopRef.current?.();
         setNotice('Micro đã bị ngắt. Kiểm tra micro rồi bấm Bắt đầu nghe để thử lại.');
+      }, value => {
+        if (session.current !== current || current.phase === 'stopping') return;
+        setLevel(prev => Math.abs(prev - value) < 0.04 ? prev : value);
       });
       if (session.current !== current || current.phase !== 'starting') { await current.capture.stop(); return; }
       current.requested = true;
-      if (!send({ type: 'audio.start', capture_id: current.id })) throw new Error('Chưa kết nối được phòng. Hãy thử lại sau.');
+      const startEvent = { type: 'audio.start', capture_id: current.id };
+      if (shared && chosen !== 'auto') startEvent.speaker = chosen;
+      if (!send(startEvent)) throw new Error('Chưa kết nối được phòng. Hãy thử lại sau.');
       current.timer = setTimeout(() => {
         if (session.current !== current || current.phase !== 'starting') return;
         void stopRef.current?.(); setNotice('Chưa mở được phiên nhận giọng nói. Hãy thử lại.');
@@ -96,7 +169,7 @@ export function useMicrophone({ roomId, send, sendAudio, reconnect }) {
       release(current); setNotice(err.message);
       if (current.requested) reconnect();
     }
-  }, [send, sendAudio, reconnect, release]);
+  }, [shared, send, sendAudio, reconnect, release]);
 
   useEffect(() => {
     const hidden = () => {
@@ -115,5 +188,5 @@ export function useMicrophone({ roomId, send, sendAudio, reconnect }) {
       }
     };
   }, [roomId, send, release]);
-  return { mic, notice, setNotice, start, stop, handleEvent };
+  return { mic, notice, setNotice, speaker, setSpeaker, level, start, stop, handleEvent };
 }

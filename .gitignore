@@ -19,3 +19,6 @@ playwright-report/
 test-results/
 cloudflared
 .DS_Store
+
+# Local Rust builds
+target/

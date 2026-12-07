@@ -102,7 +102,7 @@ def create_app(settings=None, recognizer=None, translator=None):
         await recognizer.close()
         database.engine.dispose()
 
-    app = FastAPI(title="Transqora API", version="1.0.0", lifespan=lifespan)
+    app = FastAPI(title="Transqora API", version="1.1.0", lifespan=lifespan)
     app.state.database = database
     app.state.settings = settings
     app.state.recognizer = recognizer

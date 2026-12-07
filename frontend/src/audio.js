@@ -1,5 +1,7 @@
+import { webCoreModule } from './web-core.js';
+
 export class MicrophoneCapture {
-  async start(onPacket, onEnded) {
+  async start(onPacket, onEnded, onLevel) {
     if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
       throw new Error('Micro cần kết nối HTTPS trên điện thoại, hoặc localhost trên máy tính.');
     }
@@ -17,9 +19,10 @@ export class MicrophoneCapture {
       this.media = media;
       await this.context.audioWorklet.addModule('/audio-worklet.js');
       if (this.stopped) throw new DOMException('Capture cancelled', 'AbortError');
-      this.node = new AudioWorkletNode(this.context, 'pcm-processor');
+      this.node = new AudioWorkletNode(this.context, 'pcm-processor', { processorOptions: { module: webCoreModule } });
       this.node.port.onmessage = event => {
         if (event.data instanceof ArrayBuffer) onPacket(event.data);
+        else if (event.data?.type === 'level') onLevel?.(event.data.value);
         else if (event.data?.type === 'flushed') this.onFlushed?.();
       };
       this.source = this.context.createMediaStreamSource(this.media);

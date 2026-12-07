@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
+import { roomReduce } from './web-core.js';
 import { api } from './api';
 
 const AuthContext = createContext(null);
@@ -49,15 +50,16 @@ export const useAuth = () => useContext(AuthContext);
 export function RequireAuth({ children }) {
   const { user, loading, error, reload } = useAuth();
   const location = useLocation();
-  if (loading) return <div className="page-loading"><span className="spinner" /> Đang kết nối…</div>;
-  if (error) return <div className="page-loading"><p role="alert">{error}</p><button className="btn" onClick={() => reload()}>Thử lại</button></div>;
-  if (!user) return <Navigate to="/login" state={{ from: location.pathname + location.search + location.hash }} replace />;
-  if (user.must_change_password && location.pathname !== '/change-password') return <Navigate to="/change-password" replace />;
+  const route = roomReduce('authRoute', { user, loading, error: Boolean(error), path: location.pathname });
+  if (route === 'loading') return <div className="page-loading"><span className="spinner" /> Đang kết nối…</div>;
+  if (route === 'error') return <div className="page-loading"><p role="alert">{error}</p><button className="btn" onClick={() => reload()}>Thử lại</button></div>;
+  if (route === '/login') return <Navigate to="/login" state={{ from: location.pathname + location.search + location.hash }} replace />;
+  if (route === '/change-password') return <Navigate to="/change-password" replace />;
   return children;
 }
 
 export function RequireAdmin({ children }) {
   const { user } = useAuth();
-  if (!user?.is_admin) return <Navigate to="/" replace />;
+  if (roomReduce('authRoute', { user, path: '/change-password', admin: true }) !== 'render') return <Navigate to="/" replace />;
   return children;
 }

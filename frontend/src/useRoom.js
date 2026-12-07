@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { captionCore, roomReduce } from './web-core.js';
 import { api } from './api';
 
 import { applyCaption, translationFeed, voiceTurn } from './captions';
@@ -51,8 +52,7 @@ export function useRoom(roomId, onEvent) {
       clearTimeout(timer); cancelAttempt(); retireSocket();
       dispatch({ type: 'disconnect' }); setPresence([]); setPartials({}); setConnection('reconnecting');
       callback.current?.({ type: 'disconnected' });
-      const delay = Math.min(1000 * 2 ** Math.min(retries++, 4), 10000);
-      timer = setTimeout(connect, delay * (0.8 + Math.random() * 0.2));
+      timer = setTimeout(connect, captionCore.reconnect_ms(retries++, Math.random()));
     };
     const connect = async () => {
       if (!active()) return;
@@ -104,22 +104,23 @@ export function useRoom(roomId, onEvent) {
         let payload;
         try { payload = JSON.parse(event.data); } catch { return; }
         if (!payload || typeof payload !== 'object') return;
-        if (payload.type === 'room.snapshot') {
+        const command = roomReduce('event', { event: payload, roomId, snapshot: receivedSnapshot });
+        if (command === 'snapshot') {
           receivedSnapshot = true;
           setRoom(payload.room); receiveMessages(payload.messages); setHasMore(payload.has_more);
           setPresence(payload.presence || []);
           setConnection('connected'); setError(''); retries = 0; armWatchdog();
-        } else if (payload.type === 'room.presence') setPresence(payload.members || []);
-        else if (payload.type === 'message.upsert' || payload.type === 'message.ack') receiveMessages([payload.message]);
-        else if (payload.type === 'translation.progress' && receivedSnapshot && payload.room_id === roomId) dispatch(payload);
-        else if (payload.type === 'room.members') setRoom(currentRoom => currentRoom && ({ ...currentRoom, members: payload.members }));
-        else if (payload.type === 'transcript.partial') {
+        } else if (command === 'presence') setPresence(payload.members || []);
+        else if (command === 'message') receiveMessages([payload.message]);
+        else if (command === 'progress') dispatch(payload);
+        else if (command === 'members') setRoom(currentRoom => currentRoom && ({ ...currentRoom, members: payload.members }));
+        else if (command === 'caption') {
           live = applyCaption(live, payload, versions);
           setPartials(live);
-        } else if (payload.type === 'ping') {
+        } else if (command === 'pong') {
           armWatchdog();
           try { ws.send(JSON.stringify({ type: 'pong' })); } catch { retry(); return; }
-        } else if (payload.type === 'room.deleted') {
+        } else if (command === 'deleted') {
           finish('Cuộc hội thoại không còn tồn tại.');
         }
         callback.current?.(payload);

@@ -159,14 +159,14 @@ test('speech recommendations only fill the draft; saves and revisions stay indep
   await expect(speech.locator('#speech-silence_ms-seconds')).toHaveText('Tương đương 1,2 giây');
   await page.getByLabel('Mô hình', { exact: true }).fill('translation-draft');
   await speech.getByRole('button', { name: 'Dùng giá trị đề xuất', exact: true }).click();
-  await expect(speech.locator('#speech-silence_ms')).toHaveValue('900');
+  await expect(speech.locator('#speech-silence_ms')).toHaveValue('560');
   await expect(speech.locator('#speech-max_segment_ms')).toHaveValue('6000');
-  await expect(speech.locator('#speech-preview_ms')).toHaveValue('1800');
+  await expect(speech.locator('#speech-preview_ms')).toHaveValue('800');
   expect(speechPatches).toHaveLength(0);
   expect(patches).toHaveLength(0);
   await save.click();
   await expect(speech.getByRole('status')).toContainText('Áp dụng ở lần bật micro tiếp theo; không cần khởi động lại dịch vụ.');
-  expect(speechPatches).toEqual([{ silence_ms: 900, max_segment_ms: 6000, preview_ms: 1800, revision: 3 }]);
+  expect(speechPatches).toEqual([{ silence_ms: 560, max_segment_ms: 6000, preview_ms: 800, revision: 3 }]);
   await expect(save).toBeDisabled();
   await expect(page.getByLabel('Mô hình', { exact: true })).toHaveValue('translation-draft');
   await translation.getByRole('button', { name: 'Lưu cấu hình', exact: true }).click();
@@ -175,7 +175,7 @@ test('speech recommendations only fill the draft; saves and revisions stay indep
   await speech.locator('#speech-preview_ms').fill('1200');
   await save.click();
   await expect(speech.getByRole('status')).toBeVisible();
-  expect(speechPatches[1]).toEqual({ silence_ms: 900, max_segment_ms: 6000, preview_ms: 1200, revision: 4 });
+  expect(speechPatches[1]).toEqual({ silence_ms: 560, max_segment_ms: 6000, preview_ms: 1200, revision: 4 });
 });
 
 test('speech validation blocks invalid numbers and relationships without sending requests', async ({ page }) => {

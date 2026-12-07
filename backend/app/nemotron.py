@@ -1,9 +1,11 @@
 """Nemotron segment and optional incremental recognizers."""
 import logging
 import re
+from collections import Counter
 
 import numpy as np
 
+from app.lang_detect import detect_allowed_language
 from app.nemotron_stream import StreamState, advance
 from app.speech import SpeechRecognizer, Transcript
 
@@ -29,6 +31,11 @@ class NemotronRecognizer(SpeechRecognizer):
         from transformers import AutoModelForRNNT, AutoProcessor
 
         torch.set_num_threads(self.settings.speech_cpu_threads)
+        if self.settings.speech_device == "cpu" and hasattr(torch, "set_num_interop_threads"):
+            try:
+                torch.set_num_interop_threads(1)
+            except RuntimeError:
+                pass
         options = {"cache_dir": self.settings.speech_download_root}
         self.processor = AutoProcessor.from_pretrained(self.settings.speech_model, **options)
         if self.processor.feature_extractor.sampling_rate != 16000:
@@ -107,15 +114,39 @@ class NemotronRecognizer(SpeechRecognizer):
         async with self.semaphore:
             return await self.run_sync(self.stream_sync, state, pcm, language, final)
 
+    @staticmethod
+    def _select_tag(tags: list[str], allowed: tuple[str, ...]) -> str:
+        if not tags:
+            return ""
+        if allowed:
+            in_room = [tag for tag in tags if tag in allowed]
+            if in_room:
+                counts = Counter(in_room)
+                best_count = max(counts.values())
+                for tag in reversed(in_room):
+                    if counts[tag] == best_count:
+                        return tag
+        return tags[-1]
+
     def decode(self, sequences, language, allowed):
         raw = self.processor.batch_decode(sequences, skip_special_tokens=False)[0]
         text = self.processor.batch_decode(sequences, skip_special_tokens=True)[0].strip()
         # Defensive removal if a tokenizer does not mark language tags as special.
         text = LANGUAGE_TAG.sub("", text).strip()
-        tags = LANGUAGE_TAG.findall(raw)
-        detected = language or (tags[-1] if tags else "")
-        # RNNT does not expose a calibrated language posterior. This is a routing
-        # indicator, NOT a calibrated probability: unknown/out-of-room tags must
-        # leave shared-room speaker selection to the user, never guess a side.
-        accepted = detected in LOCALES and (not allowed or detected in allowed)
+        if language:
+            accepted = language in LOCALES and (not allowed or language in allowed)
+            return Transcript(text[:4000], language, 1.0 if accepted else 0.0)
+
+        tag_lang = self._select_tag(LANGUAGE_TAG.findall(raw), allowed)
+        text_lang, strong_script = detect_allowed_language(text, allowed)
+
+        if strong_script:
+            detected, accepted = text_lang, True
+        elif tag_lang and tag_lang in LOCALES and (not allowed or tag_lang in allowed):
+            detected, accepted = tag_lang, True
+        elif text_lang and not tag_lang:
+            detected, accepted = text_lang, True
+        else:
+            detected = tag_lang
+            accepted = detected in LOCALES and (not allowed or detected in allowed)
         return Transcript(text[:4000], detected, 1.0 if accepted else 0.0)

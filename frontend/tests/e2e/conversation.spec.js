@@ -163,49 +163,9 @@ test('microphone capture can start and stop without text input', async ({ page }
   await expect(page.locator('[data-message-id]').getByText('Hello', { exact: true })).toBeVisible();
 });
 
-test('shared room supports instant A/B speaker switching and message speaker swap', async ({ page }) => {
-  await page.route('**/api/config', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ languages: {}, speech: 'ready', translation_configured: true }) }));
-  await page.addInitScript(() => {
-    const Original = window.WebSocket;
-    window.__sent = [];
-    window.WebSocket = class extends Original {
-      send(data) {
-        if (typeof data === 'string') {
-          try { window.__sent.push(JSON.parse(data)); } catch {}
-        }
-        return super.send(data);
-      }
-    };
-    Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
-      value: async () => {
-        const context = new AudioContext();
-        await context.resume();
-        const oscillator = context.createOscillator();
-        oscillator.type = 'sawtooth'; oscillator.frequency.value = 170;
-        const gain = context.createGain(); gain.gain.value = .15;
-        const destination = context.createMediaStreamDestination();
-        oscillator.connect(gain).connect(destination); oscillator.start();
-        window.__audioSource = { context, oscillator, stream: destination.stream };
-        return destination.stream;
-      },
-    });
-  });
+test('shared room supports message speaker swap to re-translate in opposite direction', async ({ page }) => {
   await register(page); await create(page);
-  const switcher = page.getByRole('group', { name: 'Chọn người đang nói' });
-  await expect(switcher.getByRole('button', { name: 'Tự động' })).toHaveAttribute('aria-pressed', 'true');
-  // Lock speaker A before starting, then switch to B mid-capture for instant turn flush.
-  await switcher.getByRole('button', { name: /A · Tiếng Việt/ }).click();
-  await expect(switcher.getByRole('button', { name: /A · Tiếng Việt/ })).toHaveAttribute('aria-pressed', 'true');
-  await page.getByRole('button', { name: 'Bắt đầu nghe', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Dừng micro', exact: true })).toBeVisible();
-  await switcher.getByRole('button', { name: /B · English/ }).click();
-  await expect(switcher.getByRole('button', { name: /B · English/ })).toHaveAttribute('aria-pressed', 'true');
-  await expect.poll(() => page.evaluate(() => window.__sent.some(e => e.type === 'audio.start' && e.speaker === 'A'))).toBe(true);
-  await expect.poll(() => page.evaluate(() => window.__sent.some(e => e.type === 'audio.speaker' && e.speaker === 'B'))).toBe(true);
-  await page.getByRole('button', { name: 'Dừng micro', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Bắt đầu nghe', exact: true })).toBeVisible();
-  await page.evaluate(() => window.__audioSource.context.close());
-
+  await expect(page.locator('.speaker-switcher')).toHaveCount(0);
   // Swapping speaker on an already-translated shared message re-translates in the opposite direction.
   await seedTranscriptMessage(page, 'A', 'Hello');
   const card = page.locator('[data-message-id]').filter({ hasText: 'Hello' }).last();

@@ -171,24 +171,6 @@ fn correlated(mut v: Value, cap: Option<&str>) -> Value {
     }
     v
 }
-fn parse_speaker(v: &Value, shared: bool) -> Result<Option<String>, ()> {
-    if !shared {
-        return Ok(None);
-    }
-    match v.get("speaker") {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(s)) if s == "auto" => Ok(None),
-        Some(Value::String(s)) if s == "A" || s == "B" => Ok(Some(s.clone())),
-        _ => Err(()),
-    }
-}
-fn audio_state(recording: bool, cid: Option<&str>, speaker: Option<&str>) -> Value {
-    let mut v = json!({"type":"audio.state","recording":recording});
-    if let Some(s) = speaker {
-        v["speaker"] = json!(s);
-    }
-    correlated(v, cid)
-}
 fn error(code: &str, cap: Option<&str>) -> Value {
     correlated(
         json!({"type":"error","code":code,"detail":match code{"speech_unavailable"=>"Nhận giọng nói chưa sẵn sàng. Bạn có thể nhập chữ.","capture_in_use"=>"Micro đang được sử dụng trong một cửa sổ khác.","capture_busy"=>"Phiên micro trước vẫn đang xử lý.","audio_queue_full"=>"Nhận giọng nói đang quá tải. Hãy tạm dừng rồi thử lại.","speech_failed"=>"Không nhận dạng được đoạn nói.","invalid_audio"=>"Gói âm thanh không hợp lệ.","audio_not_started"=>"Hãy bắt đầu micro trước khi gửi âm thanh.",_=>"Dữ liệu gửi lên không hợp lệ."}}),
@@ -316,62 +298,31 @@ async fn run(
                             pong = Instant::now();
                             continue;
                         }
-                        Some("audio.start" | "audio.stop" | "audio.speaker") if !valid => {
+                        Some("audio.start" | "audio.stop") if !valid => {
                             error("invalid_event", None)
                         }
                         Some("audio.start") => {
-                            let Ok(speaker) = parse_speaker(&v, r["mode"] == "shared") else {
-                                if send(&mut sock, error("invalid_event", cid)).await.is_err() {
-                                    break;
-                                }
-                                continue;
-                            };
                             if let Some(c) = cap.as_ref() {
                                 if cid.is_some() && cid != c.id.as_deref() {
                                     error("capture_busy", cid)
                                 } else {
-                                    audio_state(true, cid, c.speaker())
+                                    correlated(json!({"type":"audio.state","recording":true}), cid)
                                 }
                             } else if asr::status() != "ready" {
                                 error("speech_unavailable", cid)
                             } else if let Err(code) = s.realtime.start(id, &key) {
                                 error(code, cid)
                             } else {
-                                let initial_speaker = speaker.clone();
                                 cap = Some(audio::Capture::new(
                                     s.clone(),
                                     uid.clone(),
                                     auth.clone(),
                                     r.clone(),
                                     cid.map(str::to_owned),
-                                    speaker,
                                     tx.clone(),
                                 ));
                                 s.realtime.presence_update(rid, id);
-                                audio_state(true, cid, initial_speaker.as_deref())
-                            }
-                        }
-                        Some("audio.speaker") => {
-                            let Ok(next_speaker) = parse_speaker(&v, r["mode"] == "shared") else {
-                                if send(&mut sock, error("invalid_event", cid)).await.is_err() {
-                                    break;
-                                }
-                                continue;
-                            };
-                            if let Some(c) = cap.as_mut() {
-                                if cid.is_some() && cid != c.id.as_deref() {
-                                    continue;
-                                }
-                                if c.set_speaker(next_speaker.clone()).is_err() {
-                                    s.realtime.detach(id, &key, cap.take().unwrap(), false);
-                                    let _ = send(&mut sock, error("audio_queue_full", cid)).await;
-                                    s.realtime.presence_update(rid, id);
-                                    audio_state(false, cid, None)
-                                } else {
-                                    audio_state(true, cid, c.speaker())
-                                }
-                            } else {
-                                error("audio_not_started", cid)
+                                correlated(json!({"type":"audio.state","recording":true}), cid)
                             }
                         }
                         Some("audio.stop") => {

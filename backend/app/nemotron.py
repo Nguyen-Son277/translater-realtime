@@ -49,7 +49,10 @@ class NemotronRecognizer(SpeechRecognizer):
         model = fresh_model()
         if self.settings.speech_device == "cpu" and getattr(self.settings, "speech_quantize", False):
             try:
-                torch.ao.quantization.quantize_dynamic(model, {torch.nn.Linear}, dtype=torch.qint8, inplace=True)
+                # Quantize only the heavy Conformer encoder; keeping decoder/joint in FP32
+                # preserves streaming RNNT token emission and accuracy at ~100 ms/step.
+                target = getattr(model, "encoder", model)
+                torch.ao.quantization.quantize_dynamic(target, {torch.nn.Linear}, dtype=torch.qint8, inplace=True)
                 self.model = model
                 for language in ("en", None):
                     self.transcribe_sync(bytes(32000), language)

@@ -10,36 +10,36 @@ export const releases = [{
   },
   features: {
     vi: [
-      'Thanh chọn nhanh Tự động, Người A hoặc Người B ngay trong phòng dùng chung để khóa đúng ngôn ngữ và chuyển lượt tức thì mà không cần tắt micro.',
+      'Phụ đề gốc và bản dịch nháp cập nhật theo thời gian thực ngay trong lúc đang nói.',
       'Nút Đổi sang Người A / Người B ngay trên câu thoại đã dịch trong phòng dùng chung để đổi chiều và dịch lại chỉ với một chạm.',
       'Thanh sóng âm trên nút micro phản hồi theo âm lượng giọng nói thực tế khi đang thu.',
     ],
     en: [
-      'Quick Auto, Person A and Person B selector in shared rooms to lock the speaking language and switch turns instantly without stopping the microphone.',
+      'Real-time source captions and live draft translations updated continuously while speaking.',
       'One-tap Switch to Person A / Person B action on translated messages in shared rooms to flip direction and re-translate.',
       'Live microphone level bars that respond to actual voice input while listening.',
     ],
     'zh-CN': [
-      '共用设备房间新增自动、说话人 A 与说话人 B 快捷切换栏，无需关闭麦克风即可锁定语言并立即切轮。',
+      '说话过程中实时滚动显示原文与草稿译文。',
       '共用设备房间已翻译消息新增一键切换说话人 A / B 按钮，快速纠正方向并重新翻译。',
       '麦克风按钮声波条随实际语音音量实时响应。',
     ],
   },
   improvements: {
     vi: [
-      'Bật mặc định nhận diện tăng dần (streaming) kết hợp lượng tử hóa INT8 trên CPU, giúp hiện chữ tạm sớm hơn và chốt câu nhanh hơn nhiều lần.',
+      'Kết hợp nhận diện tăng dần (streaming) với encoder INT8 khi đang nói và chốt câu toàn ngữ cảnh khi dứt lời, vừa chạy chữ realtime nhanh vừa giữ trọn âm tiết cuối và dấu câu.',
       'Giảm kích thước gói thu âm trình duyệt từ 100 ms xuống 40 ms, thêm bộ đệm mở đầu chống mất chữ đầu câu khi vừa bấm micro vừa nói.',
-      'Cắt bỏ khoảng im lặng thừa ở cuối đoạn trước khi nhận diện, cập nhật ngưỡng im lặng đề xuất xuống 560 ms và rút ngắn độ trễ dịch nháp trực tiếp.',
+      'Tối ưu ngưỡng im lặng đề xuất xuống 560 ms, giữ đệm âm cuối 320 ms để bảo toàn phụ âm cuối và rút ngắn độ trễ dịch nháp.',
     ],
     en: [
-      'Enabled incremental streaming recognition with CPU INT8 quantization by default for earlier live captions and much faster finalization.',
+      'Combined incremental streaming with an INT8 encoder for live captions and full-context decoding on finalization to preserve final syllables and punctuation.',
       'Reduced browser audio packet size from 100 ms to 40 ms and added a startup pre-buffer to prevent clipping opening syllables.',
-      'Trimmed excess trailing silence before inference, lowered the recommended silence threshold to 560 ms and sped up live draft translation updates.',
+      'Lowered the recommended silence threshold to 560 ms, kept a 320 ms acoustic tail for soft final consonants and sped up live draft updates.',
     ],
     'zh-CN': [
-      '默认启用增量流式识别与 CPU INT8 量化，更早显示实时字幕并显著缩短句末定稿耗时。',
+      '结合增量流式识别与 INT8 编码器输出实时字幕，句末采用完整上下文定稿，兼顾流畅度与尾音、标点完整度。',
       '将浏览器音频分包从 100 毫秒降至 40 毫秒，并增加启动预缓冲，避免刚按下麦克风就说话时丢失首字。',
-      '识别前裁剪句末多余静音，将推荐静音阈值优化为 560 毫秒，并加快实时草稿翻译更新频率。',
+      '将推荐静音阈值优化为 560 毫秒，保留 320 毫秒尾音缓冲并加快实时草稿更新。',
     ],
   },
   fixes: {

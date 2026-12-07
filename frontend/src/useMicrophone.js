@@ -5,20 +5,12 @@ import { newClientId } from './api';
 const MAX_PREBUFFER_PACKETS = 15; // ~600 ms at 40 ms per packet
 
 // One session owns the browser capture and every asynchronous callback it creates.
-export function useMicrophone({ roomId, shared = false, send, sendAudio, reconnect }) {
+export function useMicrophone({ roomId, send, sendAudio, reconnect }) {
   const [mic, setMic] = useState('idle');
   const [notice, setNotice] = useState('');
-  const [speaker, setSpeakerState] = useState('auto');
   const [level, setLevel] = useState(0);
   const session = useRef(null);
   const stopRef = useRef(null);
-  const speakerRef = useRef('auto');
-  speakerRef.current = speaker;
-
-  useEffect(() => {
-    setSpeakerState('auto');
-    speakerRef.current = 'auto';
-  }, [roomId]);
 
   const release = useCallback(current => {
     clearTimeout(current.timer);
@@ -56,16 +48,6 @@ export function useMicrophone({ roomId, shared = false, send, sendAudio, reconne
   }, [release, send, reconnect]);
   stopRef.current = stop;
 
-  const setSpeaker = useCallback(next => {
-    const normalized = next === 'A' || next === 'B' ? next : 'auto';
-    setSpeakerState(normalized);
-    speakerRef.current = normalized;
-    const current = session.current;
-    if (shared && current && current.phase === 'listening' && current.allowed) {
-      send({ type: 'audio.speaker', capture_id: current.id, speaker: normalized });
-    }
-  }, [shared, send]);
-
   const handleEvent = useCallback(event => {
     if (event.type === 'disconnected') {
       if (session.current) {
@@ -102,31 +84,20 @@ export function useMicrophone({ roomId, shared = false, send, sendAudio, reconne
           return;
         }
       }
-      if (shared && speakerRef.current !== current.initialSpeaker) {
-        send({ type: 'audio.speaker', capture_id: current.id, speaker: speakerRef.current });
-      }
     } else if (event.type === 'error') {
       setNotice(event.detail);
       if (current && ['speech_unavailable', 'capture_in_use', 'audio_queue_full', 'audio_not_started', 'invalid_audio', 'capture_busy'].includes(event.code)) release(current);
     }
-  }, [release, sendAudio, reconnect, shared, send]);
+  }, [release, sendAudio, reconnect]);
 
-  const start = useCallback(async (overrideSpeaker) => {
+  const start = useCallback(async () => {
     if (session.current) return;
-    const chosen = overrideSpeaker === 'A' || overrideSpeaker === 'B' || overrideSpeaker === 'auto'
-      ? overrideSpeaker
-      : speakerRef.current;
-    if (chosen !== speakerRef.current) {
-      setSpeakerState(chosen);
-      speakerRef.current = chosen;
-    }
     const current = {
       id: newClientId(),
       capture: new MicrophoneCapture(),
       phase: 'starting',
       allowed: false,
       requested: false,
-      initialSpeaker: chosen,
       prebuffer: [],
     };
     session.current = current; setNotice(''); setMic('starting');
@@ -157,9 +128,7 @@ export function useMicrophone({ roomId, shared = false, send, sendAudio, reconne
       });
       if (session.current !== current || current.phase !== 'starting') { await current.capture.stop(); return; }
       current.requested = true;
-      const startEvent = { type: 'audio.start', capture_id: current.id };
-      if (shared && chosen !== 'auto') startEvent.speaker = chosen;
-      if (!send(startEvent)) throw new Error('Chưa kết nối được phòng. Hãy thử lại sau.');
+      if (!send({ type: 'audio.start', capture_id: current.id })) throw new Error('Chưa kết nối được phòng. Hãy thử lại sau.');
       current.timer = setTimeout(() => {
         if (session.current !== current || current.phase !== 'starting') return;
         void stopRef.current?.(); setNotice('Chưa mở được phiên nhận giọng nói. Hãy thử lại.');
@@ -169,7 +138,7 @@ export function useMicrophone({ roomId, shared = false, send, sendAudio, reconne
       release(current); setNotice(err.message);
       if (current.requested) reconnect();
     }
-  }, [shared, send, sendAudio, reconnect, release]);
+  }, [send, sendAudio, reconnect, release]);
 
   useEffect(() => {
     const hidden = () => {
@@ -188,5 +157,5 @@ export function useMicrophone({ roomId, shared = false, send, sendAudio, reconne
       }
     };
   }, [roomId, send, release]);
-  return { mic, notice, setNotice, speaker, setSpeaker, level, start, stop, handleEvent };
+  return { mic, notice, setNotice, level, start, stop, handleEvent };
 }

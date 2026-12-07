@@ -54,11 +54,7 @@ export const room = {
     "room.speechPreparing": "Đang chuẩn bị nhận giọng nói",
     "room.speechUnavailable": "Nhận giọng nói chưa sẵn sàng. Vui lòng thử tải lại trang.",
     "room.speechPrompt": "Bấm micro rồi nói tự nhiên",
-    "room.speakerModeAria": "Chọn người đang nói",
-    "room.speakerAuto": "Tự động",
-    "room.speakerOption": "{side} · {language}",
-    "room.swapSpeaker": "Đổi sang Người {side}",
-    "room.micListeningLocked": "Đang nghe Người {side} ({language}) — chạm người kia để chuyển lượt ngay"
+    "room.swapSpeaker": "Đổi sang Người {side}"
   },
   en: {
     "room.speakerLabel": "Person {speaker}",
@@ -115,11 +111,7 @@ export const room = {
     "room.speechPreparing": "Preparing speech recognition",
     "room.speechUnavailable": "Speech recognition is not ready. Please refresh the page.",
     "room.speechPrompt": "Press microphone and speak naturally",
-    "room.speakerModeAria": "Select active speaker",
-    "room.speakerAuto": "Auto",
-    "room.speakerOption": "{side} · {language}",
-    "room.swapSpeaker": "Switch to Person {side}",
-    "room.micListeningLocked": "Listening to Person {side} ({language}) — tap the other side to switch turns instantly"
+    "room.swapSpeaker": "Switch to Person {side}"
   },
   "zh-CN": {
     "room.speakerLabel": "说话人 {speaker}",
@@ -176,10 +168,6 @@ export const room = {
     "room.speechPreparing": "正在准备语音识别",
     "room.speechUnavailable": "语音识别未就绪。请尝试刷新页面。",
     "room.speechPrompt": "点击麦克风，自然说话",
-    "room.speakerModeAria": "选择当前说话人",
-    "room.speakerAuto": "自动",
-    "room.speakerOption": "{side} · {language}",
-    "room.swapSpeaker": "切换为说话人 {side}",
-    "room.micListeningLocked": "正在聆听说话人 {side}（{language}）— 点击另一方立即切轮"
+    "room.swapSpeaker": "切换为说话人 {side}"
   }
 };

@@ -50,17 +50,18 @@ def main():
             if len(pcm) > 320000 or len(pcm) % 2:
                 raise ValueError("invalid pcm")
             segment = request["segment"]
-            if model.streaming and pcm:
+            if model.streaming and pcm and not request["final"]:
                 # A disconnected capture may never submit a final packet. Bound
                 # abandoned caches; a cache miss can replay the cumulative PCM.
                 if segment not in states and len(states) >= 16:
                     del states[next(iter(states))]
                 state = states.setdefault(segment, model.new_stream())
-                result = model.stream_sync(state, pcm, request["language"], request["final"])
+                result = model.stream_sync(state, pcm, request["language"], False)
             else:
-                result = model.transcribe_sync(pcm, request["language"])
-            if request["final"]:
+                # Run full-context decoding on final commits so streaming lookahead
+                # lag never clips the final syllable, punctuation, or language tag.
                 states.pop(segment, None)
+                result = model.transcribe_sync(pcm, request["language"])
             reply(text=result.text, language=result.language, confidence=result.confidence)
         except Exception:
             logging.exception("Speech inference failed")

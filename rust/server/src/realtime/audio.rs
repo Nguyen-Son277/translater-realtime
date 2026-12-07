@@ -1,12 +1,12 @@
 use super::*;
 use socket::Out;
 use std::collections::VecDeque;
-use tokio::{sync::mpsc, task::JoinHandle};
+use tokio::{sync::{Notify, mpsc}, task::JoinHandle};
 use webrtc_vad::{SampleRate, Vad, VadMode};
 
 const MIN_VOICED_COMMIT: usize = 6; // 120 ms: catches short replies ("Có", "好", "No")
 const MIN_VOICED_PREVIEW: usize = 8; // 160 ms
-const TRAILING_SILENCE_KEEP_MS: usize = 160; // Keep brief acoustic tail, trim excess dead silence
+const TRAILING_SILENCE_KEEP_MS: usize = 320; // Preserve soft final consonants (-t/-p/-c) while trimming excess silence
 
 struct Detector(Vad);
 // libfvad owns one allocation per detector, with no thread-local state. It is
@@ -19,7 +19,6 @@ struct Piece {
     pcm: Vec<u8>,
     commit: bool,
     end: bool,
-    speaker_override: Option<String>,
 }
 
 struct Segmenter {
@@ -34,11 +33,10 @@ struct Segmenter {
     turn: String,
     continuation: bool,
     intervals: [usize; 3],
-    speaker: Option<String>,
 }
 
 impl Segmenter {
-    fn new(intervals: [usize; 3], speaker: Option<String>) -> Self {
+    fn new(intervals: [usize; 3]) -> Self {
         Self {
             vad: Detector(Vad::new_with_rate_and_mode(
                 SampleRate::Rate16kHz,
@@ -54,7 +52,6 @@ impl Segmenter {
             turn: String::new(),
             continuation: false,
             intervals,
-            speaker,
         }
     }
 
@@ -102,7 +99,10 @@ impl Segmenter {
         if self.silence >= silence || duration >= cap {
             return self.flush(self.silence >= silence);
         }
-        if voice && duration - self.preview >= preview && self.voiced >= MIN_VOICED_PREVIEW {
+        if (voice || self.silence == 20)
+            && duration - self.preview >= preview
+            && self.voiced >= MIN_VOICED_PREVIEW
+        {
             self.preview = duration;
             return Some(Piece {
                 segment: self.segment.clone(),
@@ -110,7 +110,6 @@ impl Segmenter {
                 pcm: self.frames.clone(),
                 commit: false,
                 end: false,
-                speaker_override: self.speaker.clone(),
             });
         }
         None
@@ -132,7 +131,6 @@ impl Segmenter {
                 pcm: if self.voiced > 0 { data } else { vec![] },
                 commit: true,
                 end,
-                speaker_override: self.speaker.clone(),
             });
         if end || (p.is_none() && !self.continuation) {
             self.turn.clear();
@@ -147,13 +145,106 @@ impl Segmenter {
     }
 }
 
+struct Pending {
+    finals: VecDeque<Piece>,
+    preview: Option<Piece>,
+    closed: bool,
+    limit: usize,
+}
+
+/// Two-lane audio queue: bounded finals strictly preempt a single coalescing preview slot.
+/// Never drops a completed preview result just because a newer preview arrived.
+struct AudioQueue {
+    state: Mutex<Pending>,
+    wake: Notify,
+}
+
+impl AudioQueue {
+    fn new(limit: usize) -> Self {
+        Self {
+            state: Mutex::new(Pending {
+                finals: VecDeque::new(),
+                preview: None,
+                closed: false,
+                limit,
+            }),
+            wake: Notify::new(),
+        }
+    }
+
+    fn offer(&self, piece: Piece) -> Result<(), ()> {
+        let mut q = self.state.lock().unwrap();
+        if q.closed {
+            return Ok(());
+        }
+        if piece.commit {
+            if q.finals.len() >= q.limit {
+                return Err(());
+            }
+            if q.preview
+                .as_ref()
+                .is_some_and(|p| p.segment == piece.segment)
+            {
+                q.preview = None;
+            }
+            q.finals.push_back(piece);
+        } else {
+            if !q.finals.is_empty() {
+                return Ok(());
+            }
+            // Coalesce: always keep the freshest live audio snapshot.
+            q.preview = Some(piece);
+        }
+        drop(q);
+        self.wake.notify_one();
+        Ok(())
+    }
+
+    fn close(&self, tail: Option<Piece>) {
+        let mut q = self.state.lock().unwrap();
+        q.closed = true;
+        q.preview = None;
+        if let Some(p) = tail {
+            // Reserve drain tail even when the bounded queue is full; no more audio arrives after close.
+            q.finals.push_back(p);
+        }
+        drop(q);
+        self.wake.notify_one();
+    }
+
+    async fn next(&self) -> Option<Piece> {
+        loop {
+            let notified = self.wake.notified();
+            {
+                let mut q = self.state.lock().unwrap();
+                if let Some(p) = q.finals.pop_front() {
+                    return Some(p);
+                }
+                if !q.closed
+                    && let Some(p) = q.preview.take()
+                {
+                    return Some(p);
+                }
+                if q.closed {
+                    return None;
+                }
+            }
+            notified.await;
+        }
+    }
+
+    fn preview_superseded(&self, segment: &str) -> bool {
+        let q = self.state.lock().unwrap();
+        q.closed || q.finals.iter().any(|p| p.segment == segment)
+    }
+}
+
 pub(super) struct Capture {
     pub id: Option<String>,
     segmenter: Segmenter,
-    tx: mpsc::Sender<Piece>,
+    queue: Arc<AudioQueue>,
     out: mpsc::Sender<Out>,
     worker: JoinHandle<()>,
-    closed: Arc<std::sync::atomic::AtomicBool>,
 }
 
 struct Context {
@@ -172,7 +263,6 @@ impl Capture {
         auth: String,
         r: Value,
         cid: Option<String>,
-        speaker: Option<String>,
         out: mpsc::Sender<Out>,
     ) -> Self {
         let mut intervals =
@@ -188,13 +278,12 @@ impl Capture {
             intervals[2] = 320
         }
         let limit = envnum("AUDIO_QUEUE_SIZE", 4, 1, 16);
-        let (tx, rx) = mpsc::channel(limit + 2);
-        let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let queue = Arc::new(AudioQueue::new(limit));
         Self {
             id: cid.clone(),
-            segmenter: Segmenter::new(intervals, speaker),
+            segmenter: Segmenter::new(intervals),
             out: out.clone(),
-            tx,
+            queue: queue.clone(),
             worker: tokio::spawn(run(
                 Context {
                     s,
@@ -204,53 +293,25 @@ impl Capture {
                     cid,
                     out,
                 },
-                rx,
-                closed.clone(),
+                queue,
             )),
-            closed,
         }
-    }
-
-    pub fn speaker(&self) -> Option<&str> {
-        self.segmenter.speaker.as_deref()
-    }
-
-    pub fn set_speaker(&mut self, next: Option<String>) -> Result<(), ()> {
-        if self.segmenter.speaker == next {
-            return Ok(());
-        }
-        // Flush any in-progress speech immediately with the previous speaker (0 ms silence wait).
-        if let Some(p) = self.segmenter.flush(true) {
-            if self.tx.capacity() <= 1 {
-                return Err(());
-            }
-            self.tx.try_send(p).map_err(|_| ())?;
-        }
-        self.segmenter.preroll.clear();
-        self.segmenter.speaker = next;
-        Ok(())
     }
 
     pub fn feed(&mut self, data: &[u8]) -> Result<(), ()> {
         for p in self.segmenter.feed(data) {
-            if !p.commit && self.tx.capacity() != self.tx.max_capacity() {
-                continue;
-            }
-            if p.commit && self.tx.capacity() <= 1 {
-                return Err(());
-            }
-            self.tx.try_send(p).map_err(|_| ())?
+            self.queue.offer(p)?;
         }
         Ok(())
     }
 
     pub async fn stop(mut self, flush: bool) {
-        self.closed
-            .store(true, std::sync::atomic::Ordering::Release);
-        if flush && let Some(p) = self.segmenter.flush(true) {
-            let _ = self.tx.send(p).await;
-        }
-        drop(self.tx);
+        let tail = if flush {
+            self.segmenter.flush(true)
+        } else {
+            None
+        };
+        self.queue.close(tail);
         if tokio::time::timeout(Duration::from_secs(15), &mut self.worker)
             .await
             .is_err()
@@ -379,11 +440,7 @@ fn join_parts(parts: &[String], extra: &str, src: Option<&str>) -> String {
         })
 }
 
-async fn run(
-    c: Context,
-    mut rx: mpsc::Receiver<Piece>,
-    closed: Arc<std::sync::atomic::AtomicBool>,
-) {
+async fn run(c: Context, queue: Arc<AudioQueue>) {
     let c = Arc::new(c);
     let rid = c.r["id"].as_str().unwrap();
     let remote = c.r["mode"] == "remote";
@@ -403,22 +460,15 @@ async fn run(
     let draft_interval = Duration::from_millis(
         envnum("LIVE_DRAFT_INTERVAL_MS", 650, 250, 3000) as u64,
     );
-    while let Some(p) = rx.recv().await {
-        if p.turn == failed
-            || !p.commit && (closed.load(std::sync::atomic::Ordering::Acquire) || !rx.is_empty())
-        {
+    let lang = if remote {
+        json!(direction(&c.r, c.r["side"].as_str()).0)
+    } else {
+        json!([c.r["language_a"], c.r["language_b"]])
+    };
+    while let Some(p) = queue.next().await {
+        if p.turn == failed || (!p.commit && queue.preview_superseded(&p.segment)) {
             continue;
         }
-        let forced_side = if remote {
-            c.r["side"].as_str()
-        } else {
-            p.speaker_override.as_deref()
-        };
-        let lang = if let Some(side) = forced_side {
-            json!(direction(&c.r, Some(side)).0)
-        } else {
-            json!([c.r["language_a"], c.r["language_b"]])
-        };
         let result = if p.pcm.is_empty() {
             Ok(Some(json!({"text":""})))
         } else {
@@ -440,11 +490,11 @@ async fn run(
                 continue;
             }
         };
-        if !p.commit && (closed.load(std::sync::atomic::Ordering::Acquire) || !rx.is_empty()) {
+        if !p.commit && queue.preview_superseded(&p.segment) {
             continue;
         }
-        let side = if let Some(side) = forced_side {
-            Some(side)
+        let side = if remote {
+            c.r["side"].as_str()
         } else if result["confidence"].as_f64().unwrap_or(0.) < confidence {
             None
         } else if result["language"] == c.r["language_a"] {
@@ -460,7 +510,7 @@ async fn run(
         // In shared auto mode, if a committed continuation segment clearly switches
         // to the other speaker (e.g. Person B spoke right after Person A without a long pause),
         // close Person A's turn cleanly first instead of merging both into `needs_speaker`.
-        if !remote && forced_side.is_none() && p.commit && !text.is_empty() {
+        if !remote && p.commit && !text.is_empty() {
             let switched = turn.as_ref().is_some_and(|t| {
                 !t.parts.is_empty()
                     && matches!(
@@ -502,8 +552,8 @@ async fn run(
         };
         let t = turn.get_or_insert_with(|| Turn::new(turn_id_for_new));
         let text_weight = text.chars().count();
-        let speaker = if let Some(forced) = forced_side {
-            Some(forced.to_owned())
+        let speaker = if remote {
+            c.r["side"].as_str().map(str::to_owned)
         } else {
             resolve_speaker(t.votes_a, t.votes_b, side.as_deref(), text_weight)
         };
@@ -516,7 +566,9 @@ async fn run(
         let active_turn_id = t.id.clone();
         let mut d = t.display.lock().unwrap();
         let changed = d.source != source || d.side != speaker;
-        if changed {
+        if d.side != speaker {
+            // Only clear live draft translation when speaker/direction changed; keep
+            // the latest draft visible while the same speaker keeps talking.
             d.translation.clear();
         }
         let translation = d.translation.clone();
@@ -606,7 +658,7 @@ mod tests {
 
     #[test]
     fn segment_cap_does_not_close_turn_and_silence_crosses_boundary() {
-        let mut s = Segmenter::new([400, 1000, 600], None);
+        let mut s = Segmenter::new([400, 1000, 600]);
         let f = [0; 640];
         let mut pieces = vec![];
         for i in 0..65 {
@@ -623,7 +675,7 @@ mod tests {
 
     #[test]
     fn short_noise_does_not_create_turn() {
-        let mut s = Segmenter::new([200, 1000, 400], None);
+        let mut s = Segmenter::new([200, 1000, 400]);
         for _ in 0..5 {
             assert!(s.frame(&[0; 640], true).is_none());
         }
@@ -632,18 +684,17 @@ mod tests {
 
     #[test]
     fn short_reply_creates_turn() {
-        let mut s = Segmenter::new([200, 1000, 400], Some("A".into()));
+        let mut s = Segmenter::new([200, 1000, 400]);
         for _ in 0..6 {
             assert!(s.frame(&[0; 640], true).is_none());
         }
         let piece = s.flush(true).expect("120ms short reply should commit");
         assert!(piece.commit && piece.end);
-        assert_eq!(piece.speaker_override.as_deref(), Some("A"));
     }
 
     #[test]
     fn trailing_silence_is_trimmed_to_acoustic_tail() {
-        let mut s = Segmenter::new([600, 4000, 1000], None);
+        let mut s = Segmenter::new([600, 4000, 1000]);
         let f = [0; 640];
         let mut final_piece = None;
         // 20 frames (400 ms) voice + 30 frames (600 ms) silence triggers end.
@@ -674,5 +725,28 @@ mod tests {
             Some("A")
         );
         assert_eq!(resolve_speaker(10, 0, Some("B"), 10), None);
+    }
+
+    #[test]
+    fn newer_preview_does_not_suppress_in_flight_preview_but_same_segment_final_does() {
+        let q = AudioQueue::new(4);
+        let mk = |seg: &str, commit: bool, pcm_len: usize| Piece {
+            segment: seg.into(),
+            turn: "t1".into(),
+            pcm: vec![0; pcm_len],
+            commit,
+            end: commit,
+        };
+        // Worker already popped preview #1; preview #2 arrives while #1 is in ASR.
+        q.offer(mk("s1", false, 640)).unwrap();
+        assert!(!q.preview_superseded("s1"));
+        // Preview #3 coalesces over #2 (always keeping the freshest snapshot).
+        q.offer(mk("s1", false, 1280)).unwrap();
+        assert_eq!(q.state.lock().unwrap().preview.as_ref().unwrap().pcm.len(), 1280);
+        assert!(!q.preview_superseded("s1"));
+        // Once final for s1 arrives, stale preview for s1 IS superseded and queued preview is cleared.
+        q.offer(mk("s1", true, 1600)).unwrap();
+        assert!(q.state.lock().unwrap().preview.is_none());
+        assert!(q.preview_superseded("s1"));
     }
 }

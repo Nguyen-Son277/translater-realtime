@@ -1,0 +1,461 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { localizeErrorMessage } from './errors';
+import { readLocale, saveLocale } from './storage';
+import type { Locale } from './types';
+
+export const SUPPORTED_LOCALES: { code: Locale; short: string; label: string }[] = [
+  { code: 'vi', short: 'VI', label: 'Tiếng Việt' },
+  { code: 'en', short: 'EN', label: 'English' },
+  { code: 'zh-CN', short: '中文', label: '简体中文' },
+];
+
+type Dictionary = Record<string, string>;
+
+const dictionaries: Record<Locale, Dictionary> = {
+  vi: {
+    'common.appName': 'Transqora',
+    'common.tagline': 'Hội thoại không khoảng cách',
+    'common.username': 'Tên đăng nhập',
+    'common.email': 'Email',
+    'common.guest': 'Khách',
+    'common.member': 'Thành viên',
+    'common.admin': 'Quản trị',
+    'common.save': 'Lưu thay đổi',
+    'common.saving': 'Đang lưu…',
+    'common.cancel': 'Hủy',
+    'common.close': 'Đóng',
+    'common.retry': 'Thử lại',
+    'common.logout': 'Đăng xuất',
+    'common.loggingOut': 'Đang đăng xuất…',
+    'common.back': 'Quay lại',
+    'common.language.vi': 'Tiếng Việt',
+    'common.language.en': 'Tiếng Anh',
+    'common.language.ja': 'Tiếng Nhật',
+    'common.language.ko': 'Tiếng Hàn',
+    'common.language.zh': 'Tiếng Trung',
+    'common.language.fr': 'Tiếng Pháp',
+    'common.language.de': 'Tiếng Đức',
+    'common.language.es': 'Tiếng Tây Ban Nha',
+
+    'tabs.rooms': 'Hội thoại',
+    'tabs.guide': 'Hướng dẫn',
+    'tabs.profile': 'Tài khoản',
+
+    'auth.eyebrow': 'KẾT NỐI BẰNG SỰ THẤU HIỂU',
+    'auth.loginTitle': 'Tiếp nối câu chuyện.',
+    'auth.loginIntro': 'Đăng nhập để tiếp tục các cuộc hội thoại song ngữ của bạn.',
+    'auth.registerTitle': 'Một khởi đầu mới.',
+    'auth.registerIntro': 'Tạo tài khoản để tạo phòng dịch và lưu lịch sử hội thoại.',
+    'auth.login': 'Đăng nhập',
+    'auth.register': 'Tạo tài khoản',
+    'auth.usernamePlaceholder': 'Tên đăng nhập (3–32 ký tự)',
+    'auth.name': 'Họ và tên',
+    'auth.namePlaceholder': 'Tên bạn muốn hiển thị',
+    'auth.emailPlaceholder': 'ban@example.com',
+    'auth.password': 'Mật khẩu',
+    'auth.passwordMin': 'Ít nhất 8 ký tự',
+    'auth.passwordPlaceholder': 'Nhập mật khẩu',
+    'auth.confirm': 'Nhập lại mật khẩu',
+    'auth.confirmPlaceholder': 'Nhập lại mật khẩu',
+    'auth.invalidUsername': 'Tên đăng nhập gồm 3–32 ký tự (chữ, số, _, ., -).',
+    'auth.invalidName': 'Vui lòng nhập họ và tên.',
+    'auth.invalidEmail': 'Vui lòng nhập địa chỉ email hợp lệ.',
+    'auth.invalidPassword': 'Mật khẩu cần từ 8 đến 128 ký tự.',
+    'auth.passwordMismatch': 'Mật khẩu nhập lại chưa khớp.',
+    'auth.guestDivider': 'Hoặc được người khác mời vào phòng?',
+    'auth.joinAsGuest': 'Tham gia bằng liên kết / mã mời',
+    'auth.privacyNote': 'Âm thanh chỉ xử lý trực tiếp, không lưu file ghi âm.',
+
+    'join.title': 'Tham gia phòng hội thoại',
+    'join.intro': 'Dán liên kết mời hoặc mã mời do chủ phòng chia sẻ. Nếu chưa đăng nhập, bạn sẽ vào phòng với phiên Khách tạm thời.',
+    'join.fieldLabel': 'Liên kết hoặc mã mời',
+    'join.placeholder': 'https://translate.nguyenminhson.me/join#token=…',
+    'join.submit': 'Tham gia ngay',
+    'join.submitting': 'Đang tham gia…',
+    'join.emptyToken': 'Vui lòng dán liên kết hoặc mã mời hợp lệ.',
+    'join.qrHint': 'Quét mã QR bằng camera sẽ được bổ sung ở Chặng 2.',
+
+    'password.title': 'Đổi mật khẩu',
+    'password.subtitle': 'Cập nhật mật khẩu mới cho tài khoản của bạn.',
+    'password.mustChangeNotice': 'Quản trị viên đã đặt lại mật khẩu của bạn. Vui lòng đổi sang mật khẩu mới trước khi tiếp tục.',
+    'password.current': 'Mật khẩu hiện tại',
+    'password.currentPlaceholder': 'Nhập mật khẩu hiện tại',
+    'password.new': 'Mật khẩu mới',
+    'password.newPlaceholder': 'Ít nhất 8 ký tự',
+    'password.confirm': 'Xác nhận mật khẩu mới',
+    'password.confirmPlaceholder': 'Nhập lại mật khẩu mới',
+    'password.different': 'Mật khẩu mới phải khác mật khẩu hiện tại.',
+    'password.submit': 'Cập nhật mật khẩu',
+    'password.submitting': 'Đang cập nhật…',
+    'password.success': 'Đã đổi mật khẩu thành công. Các phiên đăng nhập ở thiết bị khác đã được thu hồi.',
+
+    'rooms.greeting': 'Xin chào, {name}',
+    'rooms.guestNotice': 'Bạn đang ở phiên Khách — chỉ xem được cuộc hội thoại được mời.',
+    'rooms.searchPlaceholder': 'Tìm cuộc trò chuyện…',
+    'rooms.count': '{count} cuộc hội thoại',
+    'rooms.sharedBadge': 'MỘT MÁY CHUNG',
+    'rooms.remoteBadge': 'HAI MÁY RIÊNG',
+    'rooms.twoPeople': '2 người',
+    'rooms.direct': 'Đối thoại trực tiếp',
+    'rooms.waiting': 'Chờ người còn lại',
+    'rooms.emptyTitle': 'Chưa có cuộc hội thoại nào',
+    'rooms.emptyHint': 'Kéo xuống để tải lại hoặc tham gia phòng bằng mã mời.',
+    'rooms.notFoundTitle': 'Không tìm thấy cuộc hội thoại',
+    'rooms.notFoundHint': 'Thử tìm bằng từ khóa khác.',
+    'rooms.joinBtn': 'Vào bằng mã',
+    'rooms.createBtn': 'Tạo phòng',
+    'rooms.phase2Title': 'Sắp ra mắt ở Chặng 2',
+    'rooms.phase2RoomBody': 'Phòng “{title}” ({pair}) đã đồng bộ từ máy chủ. Màn hình dịch hội thoại WebSocket & tạo phòng mới sẽ được bổ sung ở Chặng 2.',
+    'rooms.phase2CreateBody': 'Chức năng tạo phòng mới và quét QR sẽ được hoàn thiện ở Chặng 2.',
+    'rooms.deleteTitle': 'Xóa cuộc trò chuyện?',
+    'rooms.deleteMessage': '“{title}” và toàn bộ lịch sử hội thoại sẽ bị xóa vĩnh viễn cho cả hai người.',
+    'rooms.deleteConfirm': 'Xóa',
+
+    'guide.title': 'Hướng dẫn sử dụng',
+    'guide.subtitle': 'Làm quen nhanh với Transqora trên điện thoại.',
+    'guide.card1Title': 'Hai chế độ hội thoại',
+    'guide.card1Body': 'Dùng chung 1 điện thoại khi ngồi cạnh nhau, hoặc 2 điện thoại riêng qua liên kết / QR dùng một lần.',
+    'guide.card2Title': '8 ngôn ngữ, hai chiều',
+    'guide.card2Body': 'Hỗ trợ Việt, Anh, Nhật, Hàn, Trung, Pháp, Đức, Tây Ban Nha với nhận dạng giọng nói trực tiếp.',
+    'guide.card3Title': 'Riêng tư âm thanh',
+    'guide.card3Body': 'Micro chỉ bật khi bạn chủ động bấm và tự dừng khi chuyển ứng dụng. Âm thanh không bao giờ được lưu thành tệp.',
+    'guide.phase4Note': 'Trọn bộ 18 bài hướng dẫn chi tiết offline (Việt / Anh / Trung) sẽ được tích hợp ở Chặng 4.',
+
+    'profile.title': 'Tài khoản & Cài đặt',
+    'profile.serverSection': 'Kết nối máy chủ',
+    'profile.serverUrl': 'Máy chủ chính thức',
+    'profile.speechStatus': 'Nhận dạng giọng nói',
+    'profile.translationStatus': 'Dịch thuật',
+    'profile.statusReady': 'Sẵn sàng',
+    'profile.statusLoading': 'Đang khởi động',
+    'profile.statusDisabled': 'Đang tắt',
+    'profile.statusUnavailable': 'Chưa cấu hình',
+    'profile.languageSection': 'Ngôn ngữ giao diện',
+    'profile.accountSection': 'Thông tin tài khoản',
+    'profile.emailUpdated': 'Đã cập nhật email thành công.',
+    'profile.changePassword': 'Đổi mật khẩu',
+    'profile.guestAccountHint': 'Phiên Khách không hỗ trợ chỉnh sửa email hoặc đổi mật khẩu.',
+    'profile.logoutConfirmTitle': 'Đăng xuất khỏi thiết bị này?',
+    'profile.logoutConfirmBody': 'Phiên đăng nhập hiện tại trên điện thoại sẽ bị thu hồi.',
+    'profile.guestLogoutBody': 'Lưu ý: Sau khi đăng xuất phiên Khách, liên kết mời cũ sẽ không thể dùng lại.',
+    'profile.appVersion': 'Transqora Mobile v1.2.0 · Chặng 1',
+  },
+  en: {
+    'common.appName': 'Transqora',
+    'common.tagline': 'Conversations without distance',
+    'common.username': 'Username',
+    'common.email': 'Email',
+    'common.guest': 'Guest',
+    'common.member': 'Member',
+    'common.admin': 'Admin',
+    'common.save': 'Save changes',
+    'common.saving': 'Saving…',
+    'common.cancel': 'Cancel',
+    'common.close': 'Close',
+    'common.retry': 'Retry',
+    'common.logout': 'Sign out',
+    'common.loggingOut': 'Signing out…',
+    'common.back': 'Back',
+    'common.language.vi': 'Vietnamese',
+    'common.language.en': 'English',
+    'common.language.ja': 'Japanese',
+    'common.language.ko': 'Korean',
+    'common.language.zh': 'Chinese',
+    'common.language.fr': 'French',
+    'common.language.de': 'German',
+    'common.language.es': 'Spanish',
+
+    'tabs.rooms': 'Rooms',
+    'tabs.guide': 'Guide',
+    'tabs.profile': 'Account',
+
+    'auth.eyebrow': 'CONNECTED THROUGH UNDERSTANDING',
+    'auth.loginTitle': 'Continue the conversation.',
+    'auth.loginIntro': 'Sign in to access your bilingual conversations.',
+    'auth.registerTitle': 'A fresh start.',
+    'auth.registerIntro': 'Create an account to host translation rooms and keep history.',
+    'auth.login': 'Sign in',
+    'auth.register': 'Create account',
+    'auth.usernamePlaceholder': 'Your username (3–32 chars)',
+    'auth.name': 'Full name',
+    'auth.namePlaceholder': 'Display name',
+    'auth.emailPlaceholder': 'you@example.com',
+    'auth.password': 'Password',
+    'auth.passwordMin': 'At least 8 characters',
+    'auth.passwordPlaceholder': 'Enter password',
+    'auth.confirm': 'Confirm password',
+    'auth.confirmPlaceholder': 'Re-enter password',
+    'auth.invalidUsername': 'Username must be 3–32 characters (letters, digits, _, ., -).',
+    'auth.invalidName': 'Please enter your name.',
+    'auth.invalidEmail': 'Please enter a valid email address.',
+    'auth.invalidPassword': 'Password must be between 8 and 128 characters.',
+    'auth.passwordMismatch': 'Passwords do not match.',
+    'auth.guestDivider': 'Invited to a conversation?',
+    'auth.joinAsGuest': 'Join with invite link or code',
+    'auth.privacyNote': 'Audio is processed live and never stored as recordings.',
+
+    'join.title': 'Join a conversation',
+    'join.intro': 'Paste the invitation link or token shared by the host. If you are not signed in, a temporary Guest session will be created.',
+    'join.fieldLabel': 'Invitation link or token',
+    'join.placeholder': 'https://translate.nguyenminhson.me/join#token=…',
+    'join.submit': 'Join room',
+    'join.submitting': 'Joining…',
+    'join.emptyToken': 'Please paste a valid invitation link or token.',
+    'join.qrHint': 'Camera QR scanning will be added in Phase 2.',
+
+    'password.title': 'Change password',
+    'password.subtitle': 'Set a new password for your account.',
+    'password.mustChangeNotice': 'Your password was reset by an administrator. Please set a new password before continuing.',
+    'password.current': 'Current password',
+    'password.currentPlaceholder': 'Enter current password',
+    'password.new': 'New password',
+    'password.newPlaceholder': 'At least 8 characters',
+    'password.confirm': 'Confirm new password',
+    'password.confirmPlaceholder': 'Re-enter new password',
+    'password.different': 'New password must be different from the current password.',
+    'password.submit': 'Update password',
+    'password.submitting': 'Updating…',
+    'password.success': 'Password updated. Other device sessions have been signed out.',
+
+    'rooms.greeting': 'Hi, {name}',
+    'rooms.guestNotice': 'Guest session — limited to the room you were invited to.',
+    'rooms.searchPlaceholder': 'Search conversations…',
+    'rooms.count': '{count} conversations',
+    'rooms.sharedBadge': 'SHARED DEVICE',
+    'rooms.remoteBadge': 'TWO PHONES',
+    'rooms.twoPeople': '2 people',
+    'rooms.direct': 'In-person',
+    'rooms.waiting': 'Waiting for peer',
+    'rooms.emptyTitle': 'No conversations yet',
+    'rooms.emptyHint': 'Pull down to refresh or join a room with an invite code.',
+    'rooms.notFoundTitle': 'No matching conversations',
+    'rooms.notFoundHint': 'Try searching with a different keyword.',
+    'rooms.joinBtn': 'Join code',
+    'rooms.createBtn': 'New room',
+    'rooms.phase2Title': 'Coming in Phase 2',
+    'rooms.phase2RoomBody': 'Room “{title}” ({pair}) is synced from the server. Live WebSocket translation & room creation arrive in Phase 2.',
+    'rooms.phase2CreateBody': 'Room creation and QR scanning will be added in Phase 2.',
+    'rooms.deleteTitle': 'Delete conversation?',
+    'rooms.deleteMessage': '“{title}” and all its messages will be permanently deleted for both participants.',
+    'rooms.deleteConfirm': 'Delete',
+
+    'guide.title': 'User guide',
+    'guide.subtitle': 'Quick orientation for Transqora Mobile.',
+    'guide.card1Title': 'Two conversation modes',
+    'guide.card1Body': 'Share one phone face-to-face, or connect two phones remotely using a one-time invite link or QR code.',
+    'guide.card2Title': '8 languages, two-way',
+    'guide.card2Body': 'Supports Vietnamese, English, Japanese, Korean, Chinese, French, German and Spanish.',
+    'guide.card3Title': 'Audio privacy first',
+    'guide.card3Body': 'Microphone only listens when started and stops automatically in the background. Audio is never saved to disk.',
+    'guide.phase4Note': 'All 18 offline guide articles (VI / EN / ZH) will be bundled in Phase 4.',
+
+    'profile.title': 'Account & Settings',
+    'profile.serverSection': 'Server connection',
+    'profile.serverUrl': 'Official server',
+    'profile.speechStatus': 'Speech recognition',
+    'profile.translationStatus': 'Translation',
+    'profile.statusReady': 'Ready',
+    'profile.statusLoading': 'Warming up',
+    'profile.statusDisabled': 'Disabled',
+    'profile.statusUnavailable': 'Not configured',
+    'profile.languageSection': 'Interface language',
+    'profile.accountSection': 'Account details',
+    'profile.emailUpdated': 'Email address updated.',
+    'profile.changePassword': 'Change password',
+    'profile.guestAccountHint': 'Guest sessions cannot change email or password.',
+    'profile.logoutConfirmTitle': 'Sign out on this device?',
+    'profile.logoutConfirmBody': 'Your current mobile session token will be revoked.',
+    'profile.guestLogoutBody': 'Warning: Signing out ends this Guest session and the one-time invite link cannot be reused.',
+    'profile.appVersion': 'Transqora Mobile v1.2.0 · Phase 1',
+  },
+  'zh-CN': {
+    'common.appName': 'Transqora',
+    'common.tagline': '无障碍双语对话',
+    'common.username': '用户名',
+    'common.email': '电子邮箱',
+    'common.guest': '访客',
+    'common.member': '成员',
+    'common.admin': '管理员',
+    'common.save': '保存更改',
+    'common.saving': '保存中…',
+    'common.cancel': '取消',
+    'common.close': '关闭',
+    'common.retry': '重试',
+    'common.logout': '退出登录',
+    'common.loggingOut': '正在退出…',
+    'common.back': '返回',
+    'common.language.vi': '越南语',
+    'common.language.en': '英语',
+    'common.language.ja': '日语',
+    'common.language.ko': '韩语',
+    'common.language.zh': '中文',
+    'common.language.fr': '法语',
+    'common.language.de': '德语',
+    'common.language.es': '西班牙语',
+
+    'tabs.rooms': '对话',
+    'tabs.guide': '指南',
+    'tabs.profile': '账户',
+
+    'auth.eyebrow': '以理解连接彼此',
+    'auth.loginTitle': '继续您的对话。',
+    'auth.loginIntro': '登录以访问您的双语会话记录。',
+    'auth.registerTitle': '全新开始。',
+    'auth.registerIntro': '创建账户即可建立翻译房间并保存历史记录。',
+    'auth.login': '登录',
+    'auth.register': '创建账户',
+    'auth.usernamePlaceholder': '请输入用户名（3–32位）',
+    'auth.name': '姓名',
+    'auth.namePlaceholder': '显示名称',
+    'auth.emailPlaceholder': 'you@example.com',
+    'auth.password': '密码',
+    'auth.passwordMin': '至少 8 位字符',
+    'auth.passwordPlaceholder': '请输入密码',
+    'auth.confirm': '确认密码',
+    'auth.confirmPlaceholder': '请再次输入密码',
+    'auth.invalidUsername': '用户名需为 3–32 位字母、数字或 _ . -。',
+    'auth.invalidName': '请输入您的姓名。',
+    'auth.invalidEmail': '请输入有效的电子邮箱地址。',
+    'auth.invalidPassword': '密码长度需为 8 至 128 位。',
+    'auth.passwordMismatch': '两次输入的密码不一致。',
+    'auth.guestDivider': '收到房间邀请？',
+    'auth.joinAsGuest': '通过邀请链接或邀请码加入',
+    'auth.privacyNote': '音频仅实时处理，绝不保存为录音文件。',
+
+    'join.title': '加入对话房间',
+    'join.intro': '粘贴房主分享的邀请链接或邀请码。未登录时将自动创建临时访客会话。',
+    'join.fieldLabel': '邀请链接或邀请码',
+    'join.placeholder': 'https://translate.nguyenminhson.me/join#token=…',
+    'join.submit': '立即加入',
+    'join.submitting': '正在加入…',
+    'join.emptyToken': '请粘贴有效的邀请链接或邀请码。',
+    'join.qrHint': '相机扫码功能将在第 2 阶段上线。',
+
+    'password.title': '修改密码',
+    'password.subtitle': '为您的账户设置新密码。',
+    'password.mustChangeNotice': '管理员已重置您的密码，请先设置新密码再继续使用。',
+    'password.current': '当前密码',
+    'password.currentPlaceholder': '请输入当前密码',
+    'password.new': '新密码',
+    'password.newPlaceholder': '至少 8 位字符',
+    'password.confirm': '确认新密码',
+    'password.confirmPlaceholder': '请再次输入新密码',
+    'password.different': '新密码必须与当前密码不同。',
+    'password.submit': '更新密码',
+    'password.submitting': '更新中…',
+    'password.success': '密码已更新，其他设备上的会话已自动退出。',
+
+    'rooms.greeting': '你好，{name}',
+    'rooms.guestNotice': '当前为访客会话，仅可查看受邀房间。',
+    'rooms.searchPlaceholder': '搜索对话…',
+    'rooms.count': '{count} 个对话',
+    'rooms.sharedBadge': '共用设备',
+    'rooms.remoteBadge': '两台手机',
+    'rooms.twoPeople': '2 人',
+    'rooms.direct': '面对面',
+    'rooms.waiting': '等待对方加入',
+    'rooms.emptyTitle': '暂无对话',
+    'rooms.emptyHint': '下拉刷新或使用邀请码加入房间。',
+    'rooms.notFoundTitle': '未找到匹配的对话',
+    'rooms.notFoundHint': '请尝试更换关键词搜索。',
+    'rooms.joinBtn': '邀请码加入',
+    'rooms.createBtn': '新建房间',
+    'rooms.phase2Title': '第 2 阶段上线',
+    'rooms.phase2RoomBody': '房间“{title}”（{pair}）已与服务器同步。实时 WebSocket 翻译与新建房间将在第 2 阶段完成。',
+    'rooms.phase2CreateBody': '新建房间与扫码加入功能将在第 2 阶段上线。',
+    'rooms.deleteTitle': '删除此对话？',
+    'rooms.deleteMessage': '“{title}”及全部聊天记录将对双方永久删除。',
+    'rooms.deleteConfirm': '删除',
+
+    'guide.title': '使用指南',
+    'guide.subtitle': '快速了解 Transqora 移动端。',
+    'guide.card1Title': '两种对话模式',
+    'guide.card1Body': '支持面对面共用一台手机，或通过一次性邀请链接与二维码远程双机互联。',
+    'guide.card2Title': '8 种语言双向互译',
+    'guide.card2Body': '支持越、英、日、韩、中、法、德、西语实时语音识别与翻译。',
+    'guide.card3Title': '音频隐私保护',
+    'guide.card3Body': '仅在手动开启时收音，切换应用自动停止，音频不会写入磁盘。',
+    'guide.phase4Note': '全部 18 篇离线指南（越/英/中）将在第 4 阶段内置。',
+
+    'profile.title': '账户与设置',
+    'profile.serverSection': '服务器连接',
+    'profile.serverUrl': '官方服务器',
+    'profile.speechStatus': '语音识别',
+    'profile.translationStatus': '翻译服务',
+    'profile.statusReady': '已就绪',
+    'profile.statusLoading': '启动中',
+    'profile.statusDisabled': '已关闭',
+    'profile.statusUnavailable': '未配置',
+    'profile.languageSection': '界面语言',
+    'profile.accountSection': '账户信息',
+    'profile.emailUpdated': '电子邮箱已更新。',
+    'profile.changePassword': '修改密码',
+    'profile.guestAccountHint': '访客会话不支持修改邮箱或密码。',
+    'profile.logoutConfirmTitle': '确定在此设备退出登录？',
+    'profile.logoutConfirmBody': '当前移动端的登录令牌将被立即吊销。',
+    'profile.guestLogoutBody': '注意：退出访客会话后，原一次性邀请链接无法重复使用。',
+    'profile.appVersion': 'Transqora Mobile v1.2.0 · 第 1 阶段',
+  },
+};
+
+interface I18nContextValue {
+  locale: Locale;
+  formatLocale: string;
+  setLocale: (next: Locale) => void;
+  t: (key: string, params?: Record<string, string | number>) => string;
+  localizeError: (message: string | null | undefined) => string;
+}
+
+const I18nContext = createContext<I18nContextValue | null>(null);
+
+export function I18nProvider({ children }: { children: React.ReactNode }) {
+  const [locale, setLocaleState] = useState<Locale>('vi');
+
+  useEffect(() => {
+    let active = true;
+    readLocale().then((stored) => {
+      if (active) setLocaleState(stored);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const setLocale = useCallback((next: Locale) => {
+    setLocaleState(next);
+    void saveLocale(next);
+  }, []);
+
+  const t = useCallback(
+    (key: string, params?: Record<string, string | number>) => {
+      const template = dictionaries[locale]?.[key] ?? dictionaries.vi[key] ?? key;
+      if (!params) return template;
+      return template.replace(/\{(\w+)\}/g, (_, k: string) =>
+        params[k] !== undefined ? String(params[k]) : `{${k}}`,
+      );
+    },
+    [locale],
+  );
+
+  const localizeError = useCallback(
+    (message: string | null | undefined) => localizeErrorMessage(message, locale),
+    [locale],
+  );
+
+  const formatLocale = locale === 'vi' ? 'vi-VN' : locale === 'zh-CN' ? 'zh-CN' : 'en-US';
+
+  const value = useMemo(
+    () => ({ locale, formatLocale, setLocale, t, localizeError }),
+    [locale, formatLocale, setLocale, t, localizeError],
+  );
+
+  return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
+}
+
+export function useI18n(): I18nContextValue {
+  const ctx = useContext(I18nContext);
+  if (!ctx) {
+    throw new Error('useI18n must be used within I18nProvider');
+  }
+  return ctx;
+}

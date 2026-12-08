@@ -1,0 +1,36 @@
+{
+  "expo": {
+    "name": "Transqora",
+    "slug": "transqora",
+    "scheme": "transqora",
+    "version": "1.2.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#173F35"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "me.nguyenminhson.transqora"
+    },
+    "android": {
+      "package": "me.nguyenminhson.transqora",
+      "adaptiveIcon": {
+        "backgroundColor": "#173F35",
+        "foregroundImage": "./assets/icon.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "bundler": "metro"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store"
+    ]
+  }
+}

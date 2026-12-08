@@ -22,3 +22,10 @@ cloudflared
 
 # Local Rust builds
 target/
+
+# Mobile (Expo)
+mobile/.expo/
+mobile/android/
+mobile/ios/
+mobile/dist/
+mobile/.env.local

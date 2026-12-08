@@ -1,0 +1,45 @@
+export const colors = {
+  forest: '#173F35',
+  forestPrimary: '#214C3A',
+  forestPressed: '#163E2D',
+  jade: '#37B9A0',
+  jadeSoft: '#E3F5F0',
+  paper: '#F6F7F2',
+  surface: '#FFFFFF',
+  surfaceWarm: '#EDF0E5',
+  surfaceTint: '#FAFBF7',
+  ink: '#243B30',
+  inkSoft: '#41513D',
+  muted: '#52634B',
+  mutedLight: '#6F8067',
+  border: '#DCE1D8',
+  borderSoft: '#E3E7DB',
+  tabBg: '#EAECE4',
+  danger: '#A84236',
+  dangerText: '#AD4A3D',
+  dangerBg: '#FFF0E8',
+  success: '#2E6F4E',
+  successBg: '#EDF6E8',
+  warning: '#9D5934',
+  warningBg: '#F9EADC',
+  sharedBadgeBg: '#E6F0E4',
+  remoteBadgeBg: '#EFEAF8',
+  remoteBadgeText: '#5F4975',
+} as const;
+
+export const radius = {
+  sm: 8,
+  md: 12,
+  lg: 16,
+  xl: 20,
+  pill: 999,
+} as const;
+
+export const spacing = {
+  xs: 4,
+  sm: 8,
+  md: 12,
+  lg: 16,
+  xl: 20,
+  xxl: 24,
+} as const;

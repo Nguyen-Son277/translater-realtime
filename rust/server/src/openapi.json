@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Transqora API",
-    "version": "1.1.1"
+    "version": "1.2.0"
   },
   "paths": {
     "/health/live": {
@@ -57,6 +57,11 @@
       "post": {
         "summary": "Register",
         "operationId": "register_api_auth_register_post",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AuthModeHeader"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -93,6 +98,11 @@
       "post": {
         "summary": "Login",
         "operationId": "login_api_auth_login_post",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AuthModeHeader"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -215,6 +225,11 @@
       "post": {
         "summary": "Logout",
         "operationId": "logout_api_auth_logout_post",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AuthModeHeader"
+          }
+        ],
         "responses": {
           "204": {
             "description": "Successful Response"
@@ -276,6 +291,11 @@
       "post": {
         "summary": "Join Room",
         "operationId": "join_room_api_rooms_join_post",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AuthModeHeader"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -1759,6 +1779,31 @@
           "type"
         ],
         "title": "ValidationError"
+      }
+    },
+    "parameters": {
+      "AuthModeHeader": {
+        "name": "X-Auth-Mode",
+        "in": "header",
+        "required": false,
+        "description": "Set to `bearer` for native mobile clients to receive `session_token` and `session_expires_at` in JSON without setting browser cookies.",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "bearer"
+          ]
+        }
+      }
+    },
+    "securitySchemes": {
+      "SessionCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "songngu_session"
+      },
+      "BearerAuth": {
+        "type": "http",
+        "scheme": "bearer"
       }
     }
   }

@@ -1,7 +1,42 @@
-export const currentVersion = '1.1.1';
+export const currentVersion = '1.2.0';
 
 // Newest first. Do not invent release dates: add a date only when confirmed.
 export const releases = [{
+  version: '1.2.0',
+  title: {
+    vi: 'Nền tảng xác thực Bearer cho ứng dụng di động',
+    en: 'Bearer authentication foundation for mobile apps',
+    'zh-CN': '面向移动端的 Bearer 认证基础架构',
+  },
+  features: {
+    vi: [
+      'Hỗ trợ xác thực bằng Bearer Token (Authorization: Bearer) song song cookie trình duyệt trên toàn bộ REST API và WebSocket phòng hội thoại.',
+      'Bổ sung cơ chế cấp phiên chuyên biệt cho ứng dụng di động (X-Auth-Mode: bearer) khi đăng nhập, đăng ký và tham gia phòng bằng mã mời khách mà không ảnh hưởng bảo mật HttpOnly trên web.',
+    ],
+    en: [
+      'Added Bearer Token authentication (Authorization: Bearer) alongside browser cookies across all REST APIs and room WebSocket connections.',
+      'Added opt-in mobile session issuance (X-Auth-Mode: bearer) for login, registration and guest invite joins without changing HttpOnly cookie security on web.',
+    ],
+    'zh-CN': [
+      '在所有 REST 接口与房间 WebSocket 连接中新增 Bearer Token（Authorization: Bearer）认证支持，与浏览器 Cookie 并行工作。',
+      '为登录、注册和访客邀请加入新增移动端按需令牌模式（X-Auth-Mode: bearer），同时保持网页端 HttpOnly Cookie 安全性不变。',
+    ],
+  },
+  improvements: {
+    vi: [
+      'Chuẩn hóa đặc tả OpenAPI (BearerAuth, X-Auth-Mode) và bổ sung tài liệu giao thức API/WebSocket/PCM 16 kHz cho ứng dụng di động.',
+      'Bổ sung kiểm thử tự động end-to-end cho luồng phiên Bearer trên HTTP và WebSocket, bảo đảm thu hồi phiên đồng bộ khi đổi mật khẩu hoặc đăng xuất.',
+    ],
+    en: [
+      'Updated the OpenAPI specification (BearerAuth, X-Auth-Mode) and added a mobile API, WebSocket and 16 kHz PCM protocol specification.',
+      'Added end-to-end automated tests for mobile Bearer sessions over HTTP and WebSocket, verifying synchronized revocation on password change and logout.',
+    ],
+    'zh-CN': [
+      '更新 OpenAPI 规范（BearerAuth、X-Auth-Mode）并补充移动端 API、WebSocket 与 16 kHz PCM 音频协议文档。',
+      '补充移动端 Bearer 会话在 HTTP 与 WebSocket 上的端到端自动化测试，确保修改密码和退出登录时同步吊销会话。',
+    ],
+  },
+}, {
   version: '1.1.1',
   title: {
     vi: 'Phụ đề realtime mượt hơn, giữ trọn chữ cuối & tối giản giao diện',

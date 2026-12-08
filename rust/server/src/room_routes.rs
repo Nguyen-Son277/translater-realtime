@@ -148,13 +148,13 @@ async fn join(State(s): State<AppState>, h: HeaderMap, Json(v): Json<Value>) -> 
     {
         return Ok(Json(room).into_response());
     }
-    let mut cookie = None;
+    let mut issued = None;
     let u = match existing {
         Some(u) => u,
         None => {
             let u = id();
             tx.execute("INSERT INTO users(id,username,name,password_hash,is_guest,created_at) VALUES(?1,?2,'Khách','!guest',1,CURRENT_TIMESTAMP)",params![u,format!("guest_{}",&Uuid::new_v4().simple().to_string()[..26])]).map_err(sql)?;
-            cookie = Some(crate::account_routes::session(&tx, &u)?);
+            issued = Some(crate::account_routes::session(&tx, &u)?);
             u
         }
     };
@@ -172,12 +172,16 @@ async fn join(State(s): State<AppState>, h: HeaderMap, Json(v): Json<Value>) -> 
     tx.commit().map_err(sql)?;
     s.realtime
         .broadcast(&r, json!({"type":"room.members","members":room["members"]}));
-    let mut response = Json(room).into_response();
-    if let Some(c) = cookie {
-        response
-            .headers_mut()
-            .insert("set-cookie", c.parse().unwrap());
-    }
+    let response = if let Some(s) = issued {
+        crate::account_routes::attach_session(
+            StatusCode::OK,
+            room,
+            s,
+            crate::account_routes::wants_bearer(&h),
+        )
+    } else {
+        Json(room).into_response()
+    };
     Ok(response)
 }
 #[derive(Deserialize)]
@@ -210,4 +214,143 @@ pub fn router() -> Router<AppState> {
         .route("/api/rooms/{id}", get(read).delete(delete))
         .route("/api/rooms/{id}/invite", post(invite))
         .route("/api/rooms/{id}/messages", get(history))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::to_bytes;
+    use std::sync::{Arc, Mutex};
+
+    async fn json_body(res: Response) -> Value {
+        let bytes = to_bytes(res.into_body(), 1024 * 64).await.unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    #[tokio::test]
+    async fn guest_and_member_join_with_bearer_mode() {
+        let mut c = Connection::open_in_memory().unwrap();
+        c.execute_batch("PRAGMA foreign_keys=ON").unwrap();
+        crate::migrations::upgrade(&mut c).unwrap();
+        let make_user = |c: &Connection, id: &str| {
+            c.execute(
+                "INSERT INTO users(id,username,name,password_hash,created_at) VALUES(?1,?1,?1,'fixture',CURRENT_TIMESTAMP)",
+                [id],
+            )
+            .unwrap();
+            let issued = crate::account_routes::session(c, id).unwrap();
+            let mut h = HeaderMap::new();
+            h.insert(
+                "authorization",
+                format!("Bearer {}", issued.token).parse().unwrap(),
+            );
+            h
+        };
+        let owner = make_user(&c, "owner");
+        let existing_member = make_user(&c, "peer");
+        let s = AppState {
+            db: Arc::new(Mutex::new(c)),
+            realtime: Default::default(),
+        };
+
+        // Guest joins room 1 with X-Auth-Mode: bearer.
+        let r1 = create(
+            State(s.clone()),
+            owner.clone(),
+            Json(Create {
+                title: Some("Remote 1".into()),
+                mode: Some("remote".into()),
+                language_a: Some("vi".into()),
+                language_b: Some("en".into()),
+            }),
+        )
+        .await
+        .unwrap()
+        .1
+        .0;
+        let rid1 = r1["id"].as_str().unwrap().to_owned();
+        let inv1 = invite(State(s.clone()), Path(rid1.clone()), owner.clone())
+            .await
+            .unwrap()
+            .0;
+        let mut guest_req = HeaderMap::new();
+        guest_req.insert("x-auth-mode", "bearer".parse().unwrap());
+        let joined = join(
+            State(s.clone()),
+            guest_req,
+            Json(json!({"token": inv1["token"]})),
+        )
+        .await
+        .unwrap();
+        assert_eq!(joined.status(), StatusCode::OK);
+        assert!(joined.headers().get("set-cookie").is_none());
+        let joined_body = json_body(joined).await;
+        assert_eq!(joined_body["side"], "B");
+        let guest_token = joined_body["session_token"].as_str().unwrap().to_owned();
+        assert!(joined_body["session_expires_at"].as_str().is_some());
+
+        // Guest bearer token can read the invited room, but cannot create rooms.
+        let mut guest_auth = HeaderMap::new();
+        guest_auth.insert(
+            "authorization",
+            format!("Bearer {guest_token}").parse().unwrap(),
+        );
+        assert_eq!(
+            read(State(s.clone()), Path(rid1), guest_auth.clone())
+                .await
+                .unwrap()
+                .0["side"],
+            "B"
+        );
+        assert_eq!(
+            create(
+                State(s.clone()),
+                guest_auth,
+                Json(Create {
+                    title: None,
+                    mode: None,
+                    language_a: None,
+                    language_b: None,
+                }),
+            )
+            .await
+            .unwrap_err()
+            .0,
+            StatusCode::FORBIDDEN
+        );
+
+        // Authenticated bearer user joins room 2 without creating a new guest session.
+        let r2 = create(
+            State(s.clone()),
+            owner.clone(),
+            Json(Create {
+                title: Some("Remote 2".into()),
+                mode: Some("remote".into()),
+                language_a: Some("vi".into()),
+                language_b: Some("en".into()),
+            }),
+        )
+        .await
+        .unwrap()
+        .1
+        .0;
+        let rid2 = r2["id"].as_str().unwrap().to_owned();
+        let inv2 = invite(State(s.clone()), Path(rid2), owner)
+            .await
+            .unwrap()
+            .0;
+        let mut peer_join = existing_member.clone();
+        peer_join.insert("x-auth-mode", "bearer".parse().unwrap());
+        let joined2 = join(
+            State(s.clone()),
+            peer_join,
+            Json(json!({"token": inv2["token"]})),
+        )
+        .await
+        .unwrap();
+        assert!(joined2.headers().get("set-cookie").is_none());
+        let joined2_body = json_body(joined2).await;
+        assert_eq!(joined2_body["side"], "B");
+        assert!(joined2_body.get("session_token").is_none());
+    }
 }

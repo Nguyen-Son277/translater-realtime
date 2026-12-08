@@ -191,7 +191,7 @@ mod tests {
         crate::migrations::upgrade(&mut c).unwrap();
         let make = |id, is_admin| {
             c.execute("INSERT INTO users(id,username,name,password_hash,is_admin,created_at) VALUES(?1,?1,?1,'fixture',?2,CURRENT_TIMESTAMP)", params![id,is_admin]).unwrap();
-            let cookie = crate::account_routes::session(&c, id).unwrap();
+            let cookie = crate::account_routes::session(&c, id).unwrap().cookie;
             let mut h = HeaderMap::new();
             h.insert("cookie", cookie.split(';').next().unwrap().parse().unwrap());
             h

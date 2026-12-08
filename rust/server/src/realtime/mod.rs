@@ -39,16 +39,34 @@ fn envnum(k: &str, d: usize, min: usize, max: usize) -> usize {
 }
 pub(crate) fn digest(h: &HeaderMap) -> Api<String> {
     use sha2::{Digest, Sha256};
-    let token = h
-        .get("cookie")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|c| {
-            c.split(';')
-                .map(str::trim)
-                .find_map(|p| p.strip_prefix("songngu_session="))
-        })
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| err(401, "Vui lòng đăng nhập để tiếp tục."))?;
+    let token = if let Some(auth) = h.get("authorization") {
+        let raw = auth
+            .to_str()
+            .ok()
+            .map(str::trim)
+            .ok_or_else(|| err(401, "Vui lòng đăng nhập để tiếp tục."))?;
+        let (scheme, value) = raw
+            .split_once(char::is_whitespace)
+            .ok_or_else(|| err(401, "Vui lòng đăng nhập để tiếp tục."))?;
+        let value = value.trim();
+        if !scheme.eq_ignore_ascii_case("bearer")
+            || value.is_empty()
+            || value.chars().any(char::is_whitespace)
+        {
+            return Err(err(401, "Vui lòng đăng nhập để tiếp tục."));
+        }
+        value
+    } else {
+        h.get("cookie")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|c| {
+                c.split(';')
+                    .map(str::trim)
+                    .find_map(|p| p.strip_prefix("songngu_session="))
+            })
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| err(401, "Vui lòng đăng nhập để tiếp tục."))?
+    };
     Ok(hex::encode(Sha256::digest(token)))
 }
 pub(crate) fn user(db: &Connection, d: &str) -> Api<String> {
@@ -222,4 +240,42 @@ pub fn router() -> Router<AppState> {
         .route("/api/rooms/{id}/messages/{mid}/retry", post(retry_message))
         .route("/api/rooms/{id}/messages/{mid}/speaker", post(speaker))
         .route("/ws/rooms/{id}", get(socket::upgrade))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sha2::{Digest, Sha256};
+
+    #[test]
+    fn digest_supports_bearer_and_cookie_with_strict_precedence() {
+        let expected = |token: &str| hex::encode(Sha256::digest(token));
+
+        let mut h = HeaderMap::new();
+        h.insert("authorization", "Bearer mobile-token-123".parse().unwrap());
+        assert_eq!(digest(&h).unwrap(), expected("mobile-token-123"));
+
+        let mut h = HeaderMap::new();
+        h.insert("authorization", "bearer   lower-token".parse().unwrap());
+        assert_eq!(digest(&h).unwrap(), expected("lower-token"));
+
+        // Authorization takes precedence over Cookie.
+        let mut h = HeaderMap::new();
+        h.insert("authorization", "Bearer preferred".parse().unwrap());
+        h.insert("cookie", "songngu_session=fallback".parse().unwrap());
+        assert_eq!(digest(&h).unwrap(), expected("preferred"));
+
+        // Malformed Authorization must reject instead of falling back to Cookie.
+        for bad in ["Basic abc", "Bearer", "Bearer   ", "Bearer two parts"] {
+            let mut h = HeaderMap::new();
+            h.insert("authorization", bad.parse().unwrap());
+            h.insert("cookie", "songngu_session=fallback".parse().unwrap());
+            assert_eq!(digest(&h).unwrap_err().0, StatusCode::UNAUTHORIZED, "{bad}");
+        }
+
+        // Absent Authorization still reads the browser session cookie.
+        let mut h = HeaderMap::new();
+        h.insert("cookie", "other=1; songngu_session=web-cookie".parse().unwrap());
+        assert_eq!(digest(&h).unwrap(), expected("web-cookie"));
+    }
 }

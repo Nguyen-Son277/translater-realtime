@@ -83,7 +83,35 @@ fn cookie(token: &str, age: i64) -> String {
         if secure() { "; Secure" } else { "" }
     )
 }
-pub(crate) fn session(c: &Connection, id: &str) -> R<String> {
+pub(crate) struct IssuedSession {
+    pub token: String,
+    pub cookie: String,
+    pub expires_at: String,
+}
+pub(crate) fn wants_bearer(h: &HeaderMap) -> bool {
+    h.get("x-auth-mode")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("bearer"))
+}
+pub(crate) fn attach_session(
+    code: StatusCode,
+    mut body: Value,
+    issued: IssuedSession,
+    bearer: bool,
+) -> Response {
+    if bearer {
+        if let Some(obj) = body.as_object_mut() {
+            obj.insert("session_token".into(), json!(issued.token));
+            obj.insert("session_expires_at".into(), json!(issued.expires_at));
+        }
+        return (code, Json(body)).into_response();
+    }
+    let mut r = (code, Json(body)).into_response();
+    r.headers_mut()
+        .insert("set-cookie", issued.cookie.parse().unwrap());
+    r
+}
+pub(crate) fn session(c: &Connection, id: &str) -> R<IssuedSession> {
     let t = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>());
     let days = std::env::var("SESSION_DAYS")
         .ok()
@@ -96,7 +124,11 @@ pub(crate) fn session(c: &Connection, id: &str) -> R<String> {
         params![hex::encode(Sha256::digest(&t)), id, exp],
     )
     .map_err(sql)?;
-    Ok(cookie(&t, days * 86400))
+    Ok(IssuedSession {
+        cookie: cookie(&t, days * 86400),
+        expires_at: exp.and_utc().to_rfc3339(),
+        token: t,
+    })
 }
 pub(crate) fn profile(c: &Connection, id: &str) -> R<Value> {
     c.query_row("SELECT username,coalesce(nullif(name,''),username),email,is_guest,(is_admin AND NOT is_guest),must_change_password FROM users WHERE id=?1",[id],|r|Ok(json!({"id":id,"username":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"email":r.get::<_,Option<String>>(2)?,"is_guest":r.get::<_,bool>(3)?,"is_admin":r.get::<_,bool>(4)?,"must_change_password":r.get::<_,bool>(5)?}))).optional().map_err(sql)?.ok_or_else(||err(404,"Không tìm thấy tài khoản."))
@@ -110,12 +142,6 @@ pub(crate) fn user(c: &Connection, h: &HeaderMap, account: bool) -> R<Value> {
         ));
     }
     Ok(u)
-}
-fn response(code: StatusCode, u: Value, cookie: String) -> Response {
-    let mut r = (code, Json(u)).into_response();
-    r.headers_mut()
-        .insert("set-cookie", cookie.parse().unwrap());
-    r
 }
 pub(super) async fn hash(p: String) -> R<String> {
     tokio::task::spawn_blocking(move || {
@@ -143,7 +169,11 @@ struct Register {
     name: String,
     email: String,
 }
-async fn register(State(s): State<AppState>, Json(v): Json<Register>) -> R<Response> {
+async fn register(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Json(v): Json<Register>,
+) -> R<Response> {
     let name = v.name.trim();
     let un = username(&v.username)?;
     let em = email(&v.email)?;
@@ -158,17 +188,22 @@ async fn register(State(s): State<AppState>, Json(v): Json<Register>) -> R<Respo
     let tx = c.transaction().map_err(sql)?;
     let id = uuid::Uuid::new_v4().to_string();
     tx.execute("INSERT INTO users(id,username,name,email,password_hash,created_at) VALUES(?1,?2,?3,?4,?5,CURRENT_TIMESTAMP)",params![id,un,name,em,pw]).map_err(conflict)?;
-    let ck = session(&tx, &id)?;
+    let issued = session(&tx, &id)?;
     let u = profile(&tx, &id)?;
     tx.commit().map_err(sql)?;
-    Ok(response(StatusCode::CREATED, u, ck))
+    Ok(attach_session(
+        StatusCode::CREATED,
+        u,
+        issued,
+        wants_bearer(&h),
+    ))
 }
 #[derive(Deserialize)]
 struct Login {
     username: String,
     password: String,
 }
-async fn login(State(s): State<AppState>, Json(v): Json<Login>) -> R<Response> {
+async fn login(State(s): State<AppState>, h: HeaderMap, Json(v): Json<Login>) -> R<Response> {
     let un = username(&v.username)?;
     if !length(&v.password, 8, 128) {
         return Err(invalid());
@@ -184,11 +219,11 @@ async fn login(State(s): State<AppState>, Json(v): Json<Login>) -> R<Response> {
             .optional()
             .map_err(sql)?;
     let bad = || err(401, "Tên đăng nhập hoặc mật khẩu chưa đúng.");
-    let Some((id, h)) = record else {
+    let Some((id, pwh)) = record else {
         hash(v.password).await?;
         return Err(bad());
     };
-    if !verify(v.password, h.clone()).await? {
+    if !verify(v.password, pwh.clone()).await? {
         return Err(bad());
     }
     let mut c = s.db.lock().unwrap();
@@ -196,7 +231,7 @@ async fn login(State(s): State<AppState>, Json(v): Json<Login>) -> R<Response> {
     let active = tx
         .query_row(
             "SELECT is_active FROM users WHERE id=?1 AND password_hash=?2",
-            params![id, h],
+            params![id, pwh],
             |r| r.get::<_, bool>(0),
         )
         .optional()
@@ -208,10 +243,15 @@ async fn login(State(s): State<AppState>, Json(v): Json<Login>) -> R<Response> {
             "Tài khoản đã bị khóa. Vui lòng liên hệ quản trị viên.",
         ));
     }
-    let ck = session(&tx, &id)?;
+    let issued = session(&tx, &id)?;
     let u = profile(&tx, &id)?;
     tx.commit().map_err(sql)?;
-    Ok(response(StatusCode::OK, u, ck))
+    Ok(attach_session(
+        StatusCode::OK,
+        u,
+        issued,
+        wants_bearer(&h),
+    ))
 }
 async fn me(State(s): State<AppState>, h: HeaderMap) -> R<Json<Value>> {
     Ok(Json(user(&s.db.lock().unwrap(), &h, false)?))
@@ -288,8 +328,10 @@ async fn logout(State(s): State<AppState>, h: HeaderMap) -> R<Response> {
         s.realtime.close_session(&d)
     }
     let mut r = StatusCode::NO_CONTENT.into_response();
-    r.headers_mut()
-        .insert("set-cookie", cookie("", 0).parse().unwrap());
+    if !wants_bearer(&h) {
+        r.headers_mut()
+            .insert("set-cookie", cookie("", 0).parse().unwrap());
+    }
     Ok(r)
 }
 pub fn router() -> Router<AppState> {
@@ -299,4 +341,122 @@ pub fn router() -> Router<AppState> {
         .route("/api/auth/me", get(me).patch(update))
         .route("/api/auth/password", post(password))
         .route("/api/auth/logout", post(logout))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::to_bytes;
+    use std::sync::{Arc, Mutex};
+
+    async fn json_body(res: Response) -> Value {
+        let bytes = to_bytes(res.into_body(), 1024 * 64).await.unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    #[tokio::test]
+    async fn bearer_and_cookie_sessions_lifecycle() {
+        let mut c = Connection::open_in_memory().unwrap();
+        c.execute_batch("PRAGMA foreign_keys=ON").unwrap();
+        crate::migrations::upgrade(&mut c).unwrap();
+        let s = AppState {
+            db: Arc::new(Mutex::new(c)),
+            realtime: Default::default(),
+        };
+
+        // 1. Register with X-Auth-Mode: bearer returns token & no Set-Cookie.
+        let mut bearer_req = HeaderMap::new();
+        bearer_req.insert("x-auth-mode", "bearer".parse().unwrap());
+        let reg = register(
+            State(s.clone()),
+            bearer_req.clone(),
+            Json(Register {
+                username: "mobileuser".into(),
+                password: "password-123".into(),
+                password_confirmation: "password-123".into(),
+                name: "Mobile User".into(),
+                email: "mobile@example.com".into(),
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(reg.status(), StatusCode::CREATED);
+        assert!(reg.headers().get("set-cookie").is_none());
+        let reg_body = json_body(reg).await;
+        let mobile_token = reg_body["session_token"].as_str().unwrap().to_owned();
+        assert!(!mobile_token.is_empty());
+        assert!(reg_body["session_expires_at"].as_str().unwrap().ends_with("+00:00"));
+
+        // 2. Login without X-Auth-Mode returns Set-Cookie and never exposes session_token.
+        let web_login = login(
+            State(s.clone()),
+            HeaderMap::new(),
+            Json(Login {
+                username: "mobileuser".into(),
+                password: "password-123".into(),
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(web_login.status(), StatusCode::OK);
+        let web_cookie = web_login.headers()["set-cookie"]
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_owned();
+        let web_body = json_body(web_login).await;
+        assert!(web_body.get("session_token").is_none());
+        assert!(web_body.get("session_expires_at").is_none());
+
+        // 3. Bearer token authenticates /me and /password (preserving current session, revoking web session).
+        let mut mobile_auth = HeaderMap::new();
+        mobile_auth.insert(
+            "authorization",
+            format!("Bearer {mobile_token}").parse().unwrap(),
+        );
+        let mut web_auth = HeaderMap::new();
+        web_auth.insert("cookie", web_cookie.parse().unwrap());
+
+        assert_eq!(
+            me(State(s.clone()), mobile_auth.clone()).await.unwrap().0["username"],
+            "mobileuser"
+        );
+        assert_eq!(
+            me(State(s.clone()), web_auth.clone()).await.unwrap().0["username"],
+            "mobileuser"
+        );
+
+        let _ = password(
+            State(s.clone()),
+            mobile_auth.clone(),
+            Json(Change {
+                current_password: "password-123".into(),
+                new_password: "new-password-456".into(),
+                new_password_confirmation: "new-password-456".into(),
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            me(State(s.clone()), mobile_auth.clone()).await.unwrap().0["username"],
+            "mobileuser"
+        );
+        assert_eq!(
+            me(State(s.clone()), web_auth).await.unwrap_err().0,
+            StatusCode::UNAUTHORIZED
+        );
+
+        // 4. Logout with Bearer revokes session and omits Set-Cookie when X-Auth-Mode: bearer is set.
+        let mut logout_headers = mobile_auth.clone();
+        logout_headers.insert("x-auth-mode", "bearer".parse().unwrap());
+        let out = logout(State(s.clone()), logout_headers).await.unwrap();
+        assert_eq!(out.status(), StatusCode::NO_CONTENT);
+        assert!(out.headers().get("set-cookie").is_none());
+        assert_eq!(
+            me(State(s.clone()), mobile_auth).await.unwrap_err().0,
+            StatusCode::UNAUTHORIZED
+        );
+    }
 }

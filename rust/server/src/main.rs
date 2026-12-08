@@ -256,8 +256,10 @@ mod tests {
     use super::*;
     #[test]
     fn exact_browser_origin() {
+        assert!(allowed(&HeaderMap::new(), &[]));
         let mut h = HeaderMap::new();
         h.insert("host", "localhost:8000".parse().unwrap());
+        assert!(allowed(&h, &[]));
         for (origin, ok) in [
             ("http://localhost:8000", true),
             ("https://localhost:8001", false),

@@ -20,7 +20,8 @@ import time
 from http.cookiejar import CookieJar
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.request import HTTPCookieProcessor, Request, build_opener
+from urllib.error import HTTPError
+from urllib.request import HTTPCookieProcessor, Request, build_opener, urlopen
 
 from websockets.sync.client import connect
 
@@ -212,6 +213,109 @@ def run(tmp, binary, real_model):
                 )
             history = api(f"/api/rooms/{room}/messages")["messages"]
             assert len(history) == (2 if real_model else 1)
+
+        # Verify mobile Bearer auth flow (no cookies, no Origin header).
+        def bearer_api(path, body=None, token=None, auth_mode=None):
+            data = None if body is None else json.dumps(body).encode()
+            headers = {"content-type": "application/json"}
+            if token:
+                headers["authorization"] = f"Bearer {token}"
+            if auth_mode:
+                headers["x-auth-mode"] = auth_mode
+            req = Request("http://" + host + path, data=data, headers=headers)
+            with urlopen(req, timeout=5) as response:
+                raw = response.read()
+                return response.status, response.headers, (json.loads(raw) if raw else None)
+
+        status, hdrs, owner_reg = bearer_api(
+            "/api/auth/register",
+            {
+                "name": "Mobile Owner",
+                "username": "mobileowner",
+                "email": "mobileowner@example.com",
+                "password": "mobile-password",
+                "password_confirmation": "mobile-password",
+            },
+            auth_mode="bearer",
+        )
+        assert status == 201 and "set-cookie" not in hdrs
+        owner_token = owner_reg["session_token"]
+        assert owner_token and owner_reg["session_expires_at"]
+
+        _, _, m_room = bearer_api(
+            "/api/rooms",
+            {"mode": "remote", "language_a": "vi", "language_b": "en"},
+            token=owner_token,
+        )
+        m_rid = m_room["id"]
+        _, _, inv = bearer_api(f"/api/rooms/{m_rid}/invite", {}, token=owner_token)
+        status, hdrs, guest_join = bearer_api(
+            "/api/rooms/join",
+            {"token": inv["token"]},
+            auth_mode="bearer",
+        )
+        assert status == 200 and "set-cookie" not in hdrs
+        guest_token = guest_join["session_token"]
+        assert guest_join["side"] == "B" and guest_token
+
+        def next_ws_event(ws_conn, predicate, timeout=30):
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                event = json.loads(ws_conn.recv(timeout=deadline - time.monotonic()))
+                if event["type"] == "ping":
+                    ws_conn.send(json.dumps({"type": "pong"}))
+                elif predicate(event):
+                    return event
+                elif event["type"] == "error":
+                    raise AssertionError(event)
+            raise TimeoutError("missing ws event")
+
+        with (
+            connect(
+                f"ws://{host}/ws/rooms/{m_rid}",
+                additional_headers={"Authorization": f"Bearer {owner_token}"},
+            ) as owner_ws,
+            connect(
+                f"ws://{host}/ws/rooms/{m_rid}",
+                additional_headers={"Authorization": f"Bearer {guest_token}"},
+            ) as guest_ws,
+        ):
+            assert next_ws_event(owner_ws, lambda e: e["type"] == "room.snapshot")[
+                "room"
+            ]["side"] == "A"
+            assert next_ws_event(guest_ws, lambda e: e["type"] == "room.snapshot")[
+                "room"
+            ]["side"] == "B"
+            guest_ws.send(
+                json.dumps(
+                    {
+                        "type": "text.submit",
+                        "client_message_id": "mobile-guest-msg-001",
+                        "text": "Hello from mobile",
+                    }
+                )
+            )
+            owner_msg = next_ws_event(
+                owner_ws,
+                lambda e: (
+                    e["type"] == "message.upsert"
+                    and e["message"]["status"] == "translated"
+                ),
+            )["message"]
+            assert (
+                owner_msg["speaker"] == "B"
+                and owner_msg["translation"] == "Đã dịch: Hello from mobile"
+            )
+
+        status, hdrs, _ = bearer_api(
+            "/api/auth/logout", {}, token=owner_token, auth_mode="bearer"
+        )
+        assert status == 204 and "set-cookie" not in hdrs
+        try:
+            bearer_api("/api/auth/me", token=owner_token)
+            raise AssertionError("revoked bearer token should be rejected")
+        except HTTPError as exc:
+            assert exc.code == 401
         print("Rust realtime smoke passed")
     finally:
         proc.terminate()

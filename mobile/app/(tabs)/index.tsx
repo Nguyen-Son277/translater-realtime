@@ -2,9 +2,9 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import {
   ArrowLeftRight,
   Clock3,
-  Link2,
   MessageCircleMore,
   Plus,
+  QrCode,
   Search,
   Smartphone,
   Trash2,
@@ -111,13 +111,8 @@ export default function RoomsScreen() {
     );
   };
 
-  const openRoomPreview = (room: Room) => {
-    const pair = `${t(`common.language.${room.language_a}`)} ⇄ ${t(`common.language.${room.language_b}`)}`;
-    Alert.alert(
-      t('rooms.phase2Title'),
-      t('rooms.phase2RoomBody', { title: room.title, pair }),
-      [{ text: t('common.close') }],
-    );
+  const openRoom = (room: Room) => {
+    router.push(`/rooms/${room.id}`);
   };
 
   const displayName = user?.is_guest
@@ -136,7 +131,7 @@ export default function RoomsScreen() {
 
     return (
       <Pressable
-        onPress={() => openRoomPreview(item)}
+        onPress={() => openRoom(item)}
         style={({ pressed }) => [styles.roomCard, pressed && styles.roomCardPressed]}
       >
         <View style={styles.roomTopRow}>
@@ -209,7 +204,7 @@ export default function RoomsScreen() {
               pressed && styles.headerBtnPressed,
             ]}
           >
-            <Link2 size={16} color={colors.forestPrimary} />
+            <QrCode size={16} color={colors.forestPrimary} />
             <Text style={styles.headerBtnText}>{t('rooms.joinBtn')}</Text>
           </Pressable>
         </View>
@@ -235,11 +230,7 @@ export default function RoomsScreen() {
         </View>
         {!user?.is_guest ? (
           <Pressable
-            onPress={() =>
-              Alert.alert(t('rooms.phase2Title'), t('rooms.phase2CreateBody'), [
-                { text: t('common.close') },
-              ])
-            }
+            onPress={() => router.push('/create-room')}
             style={({ pressed }) => [
               styles.createBtn,
               pressed && styles.createBtnPressed,

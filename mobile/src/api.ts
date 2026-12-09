@@ -25,6 +25,10 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
   unauthorizedHandler = handler;
 }
 
+export function notifyUnauthorized(): void {
+  unauthorizedHandler?.();
+}
+
 export function extractInviteToken(raw: string): string {
   const value = raw.trim();
   if (!value) return '';

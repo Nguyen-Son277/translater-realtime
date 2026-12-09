@@ -58,6 +58,8 @@ function RootNavigator() {
       <Stack.Screen name="(auth)" />
       <Stack.Screen name="(tabs)" />
       <Stack.Screen name="join" options={{ presentation: 'modal' }} />
+      <Stack.Screen name="create-room" options={{ presentation: 'modal' }} />
+      <Stack.Screen name="rooms/[roomId]" />
       <Stack.Screen name="change-password" />
     </Stack>
   );

@@ -1,6 +1,19 @@
+import {
+  CameraView,
+  useCameraPermissions,
+  type BarcodeScanningResult,
+} from 'expo-camera';
 import { useRouter } from 'expo-router';
-import { ArrowLeft, ArrowRight, Link2, QrCode } from 'lucide-react-native';
-import React, { useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Camera,
+  Flashlight,
+  Link2,
+  QrCode,
+  RefreshCw,
+} from 'lucide-react-native';
+import React, { useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -18,18 +31,25 @@ import { useAuth } from '../src/auth';
 import { useI18n } from '../src/i18n';
 import { colors, radius } from '../src/theme';
 
+type JoinTab = 'scan' | 'paste';
+
 export default function JoinScreen() {
   const { t, localizeError } = useI18n();
   const { joinWithInvite } = useAuth();
   const router = useRouter();
+  const [permission, requestPermission] = useCameraPermissions();
 
+  const [tab, setTab] = useState<JoinTab>('scan');
   const [input, setInput] = useState('');
+  const [torch, setTorch] = useState(false);
+  const [scanned, setScanned] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const scanLockRef = useRef(false);
 
-  const handleJoin = async () => {
+  const submitToken = async (rawValue: string) => {
     setError('');
-    const token = extractInviteToken(input);
+    const token = extractInviteToken(rawValue);
     if (!token) {
       setError(t('join.emptyToken'));
       return;
@@ -37,13 +57,35 @@ export default function JoinScreen() {
 
     setBusy(true);
     try {
-      await joinWithInvite(token);
-      router.replace('/(tabs)');
+      const room = await joinWithInvite(token);
+      router.replace(`/rooms/${room.id}`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Có lỗi xảy ra. Vui lòng thử lại.';
       setError(localizeError(msg));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleBarcodeScanned = (result: BarcodeScanningResult) => {
+    if (scanLockRef.current || busy) return;
+    scanLockRef.current = true;
+    setScanned(true);
+    void submitToken(result.data);
+  };
+
+  const resetScanner = () => {
+    scanLockRef.current = false;
+    setScanned(false);
+    setError('');
+  };
+
+  const switchTab = (next: JoinTab) => {
+    setTab(next);
+    setError('');
+    if (next === 'scan') {
+      scanLockRef.current = false;
+      setScanned(false);
     }
   };
 
@@ -60,63 +102,195 @@ export default function JoinScreen() {
           </Pressable>
         </View>
 
-        <ScrollView
-          contentContainerStyle={styles.scroll}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-        >
-          <View style={styles.card}>
-            <View style={styles.iconCircle}>
-              <Link2 size={24} color={colors.forest} />
-            </View>
-            <Text style={styles.title}>{t('join.title')}</Text>
-            <Text style={styles.intro}>{t('join.intro')}</Text>
-
-            <Text style={styles.label}>{t('join.fieldLabel')}</Text>
-            <TextInput
-              value={input}
-              onChangeText={setInput}
-              placeholder={t('join.placeholder')}
-              placeholderTextColor={colors.mutedLight}
-              autoCapitalize="none"
-              autoCorrect={false}
-              multiline
-              numberOfLines={2}
-              editable={!busy}
-              style={styles.input}
-            />
-
-            {error ? (
-              <View style={styles.errorBox}>
-                <Text style={styles.errorText}>{error}</Text>
-              </View>
-            ) : null}
-
+        <View style={styles.tabWrap}>
+          <View style={styles.segment}>
             <Pressable
-              onPress={handleJoin}
-              disabled={busy}
-              style={({ pressed }) => [
-                styles.primaryBtn,
-                pressed && !busy && styles.primaryBtnPressed,
-                busy && styles.disabledBtn,
-              ]}
+              onPress={() => switchTab('scan')}
+              style={[styles.segmentBtn, tab === 'scan' && styles.segmentBtnActive]}
             >
-              {busy ? (
-                <ActivityIndicator color={colors.surface} />
-              ) : (
-                <>
-                  <Text style={styles.primaryBtnText}>{t('join.submit')}</Text>
-                  <ArrowRight size={19} color={colors.surface} />
-                </>
-              )}
+              <QrCode
+                size={16}
+                color={tab === 'scan' ? colors.forest : colors.muted}
+              />
+              <Text
+                style={[styles.segmentText, tab === 'scan' && styles.segmentTextActive]}
+              >
+                {t('join.tabScan')}
+              </Text>
             </Pressable>
-
-            <View style={styles.qrNote}>
-              <QrCode size={16} color={colors.muted} />
-              <Text style={styles.qrNoteText}>{t('join.qrHint')}</Text>
-            </View>
+            <Pressable
+              onPress={() => switchTab('paste')}
+              style={[styles.segmentBtn, tab === 'paste' && styles.segmentBtnActive]}
+            >
+              <Link2
+                size={16}
+                color={tab === 'paste' ? colors.forest : colors.muted}
+              />
+              <Text
+                style={[styles.segmentText, tab === 'paste' && styles.segmentTextActive]}
+              >
+                {t('join.tabPaste')}
+              </Text>
+            </Pressable>
           </View>
-        </ScrollView>
+        </View>
+
+        {tab === 'scan' ? (
+          <View style={styles.scanContainer}>
+            {!permission ? (
+              <View style={styles.centerBox}>
+                <ActivityIndicator size="large" color={colors.forest} />
+              </View>
+            ) : !permission.granted ? (
+              <View style={styles.permissionCard}>
+                <View style={styles.iconCircle}>
+                  <Camera size={26} color={colors.forest} />
+                </View>
+                <Text style={styles.title}>{t('join.cameraTitle')}</Text>
+                <Text style={styles.intro}>
+                  {permission.canAskAgain ? t('join.cameraBody') : t('join.cameraDenied')}
+                </Text>
+                {permission.canAskAgain ? (
+                  <Pressable
+                    onPress={() => void requestPermission()}
+                    style={({ pressed }) => [
+                      styles.primaryBtn,
+                      pressed && styles.primaryBtnPressed,
+                    ]}
+                  >
+                    <Camera size={18} color={colors.surface} />
+                    <Text style={styles.primaryBtnText}>{t('join.grantCamera')}</Text>
+                  </Pressable>
+                ) : (
+                  <Pressable
+                    onPress={() => switchTab('paste')}
+                    style={({ pressed }) => [
+                      styles.primaryBtn,
+                      pressed && styles.primaryBtnPressed,
+                    ]}
+                  >
+                    <Link2 size={18} color={colors.surface} />
+                    <Text style={styles.primaryBtnText}>{t('join.tabPaste')}</Text>
+                  </Pressable>
+                )}
+              </View>
+            ) : (
+              <View style={styles.cameraCard}>
+                <View style={styles.cameraViewport}>
+                  <CameraView
+                    style={StyleSheet.absoluteFill}
+                    facing="back"
+                    enableTorch={torch}
+                    barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+                    onBarcodeScanned={scanned || busy ? undefined : handleBarcodeScanned}
+                  />
+                  <View style={styles.reticleOverlay} pointerEvents="none">
+                    <View style={styles.reticleFrame} />
+                  </View>
+
+                  <Pressable
+                    onPress={() => setTorch((prev) => !prev)}
+                    style={[styles.torchBtn, torch && styles.torchBtnActive]}
+                  >
+                    <Flashlight
+                      size={17}
+                      color={torch ? colors.forest : colors.surface}
+                    />
+                    <Text
+                      style={[
+                        styles.torchBtnText,
+                        torch && styles.torchBtnTextActive,
+                      ]}
+                    >
+                      {torch ? t('join.torchOn') : t('join.torchOff')}
+                    </Text>
+                  </Pressable>
+
+                  {busy ? (
+                    <View style={styles.busyOverlay}>
+                      <ActivityIndicator size="large" color={colors.surface} />
+                      <Text style={styles.busyOverlayText}>{t('join.scanning')}</Text>
+                    </View>
+                  ) : null}
+                </View>
+
+                <Text style={styles.scanHint}>{t('join.scanInstruction')}</Text>
+
+                {error ? (
+                  <View style={styles.errorBox}>
+                    <Text style={styles.errorText}>{error}</Text>
+                  </View>
+                ) : null}
+
+                {scanned && !busy ? (
+                  <Pressable
+                    onPress={resetScanner}
+                    style={({ pressed }) => [
+                      styles.retryScanBtn,
+                      pressed && styles.primaryBtnPressed,
+                    ]}
+                  >
+                    <RefreshCw size={17} color={colors.surface} />
+                    <Text style={styles.primaryBtnText}>{t('join.scanAgain')}</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            )}
+          </View>
+        ) : (
+          <ScrollView
+            contentContainerStyle={styles.scroll}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            <View style={styles.card}>
+              <View style={styles.iconCircle}>
+                <Link2 size={24} color={colors.forest} />
+              </View>
+              <Text style={styles.title}>{t('join.title')}</Text>
+              <Text style={styles.intro}>{t('join.intro')}</Text>
+
+              <Text style={styles.label}>{t('join.fieldLabel')}</Text>
+              <TextInput
+                value={input}
+                onChangeText={setInput}
+                placeholder={t('join.placeholder')}
+                placeholderTextColor={colors.mutedLight}
+                autoCapitalize="none"
+                autoCorrect={false}
+                multiline
+                numberOfLines={2}
+                editable={!busy}
+                style={styles.input}
+              />
+
+              {error ? (
+                <View style={styles.errorBox}>
+                  <Text style={styles.errorText}>{error}</Text>
+                </View>
+              ) : null}
+
+              <Pressable
+                onPress={() => void submitToken(input)}
+                disabled={busy}
+                style={({ pressed }) => [
+                  styles.primaryBtn,
+                  pressed && !busy && styles.primaryBtnPressed,
+                  busy && styles.disabledBtn,
+                ]}
+              >
+                {busy ? (
+                  <ActivityIndicator color={colors.surface} />
+                ) : (
+                  <>
+                    <Text style={styles.primaryBtnText}>{t('join.submit')}</Text>
+                    <ArrowRight size={19} color={colors.surface} />
+                  </>
+                )}
+              </Pressable>
+            </View>
+          </ScrollView>
+        )}
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
@@ -147,9 +321,146 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: colors.ink,
   },
+  tabWrap: {
+    paddingHorizontal: 20,
+    marginBottom: 14,
+  },
+  segment: {
+    flexDirection: 'row',
+    backgroundColor: colors.tabBg,
+    borderRadius: radius.md,
+    padding: 4,
+    gap: 4,
+  },
+  segmentBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 10,
+    borderRadius: radius.sm,
+  },
+  segmentBtnActive: {
+    backgroundColor: colors.surface,
+    shadowColor: '#000',
+    shadowOpacity: 0.06,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 1 },
+    elevation: 1,
+  },
+  segmentText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: colors.muted,
+  },
+  segmentTextActive: {
+    color: colors.forest,
+  },
+  scanContainer: {
+    flex: 1,
+    paddingHorizontal: 20,
+    paddingBottom: 20,
+  },
+  centerBox: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  permissionCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.xl,
+    padding: 22,
+    borderWidth: 1,
+    borderColor: colors.borderSoft,
+  },
+  cameraCard: {
+    flex: 1,
+  },
+  cameraViewport: {
+    flex: 1,
+    minHeight: 320,
+    maxHeight: 440,
+    borderRadius: radius.xl,
+    overflow: 'hidden',
+    backgroundColor: '#0E241E',
+    position: 'relative',
+  },
+  reticleOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  reticleFrame: {
+    width: 220,
+    height: 220,
+    borderRadius: radius.xl,
+    borderWidth: 3,
+    borderColor: colors.jade,
+    backgroundColor: 'transparent',
+  },
+  torchBtn: {
+    position: 'absolute',
+    bottom: 14,
+    right: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(15, 36, 30, 0.72)',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: radius.pill,
+  },
+  torchBtnActive: {
+    backgroundColor: colors.jadeSoft,
+  },
+  torchBtnText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.surface,
+  },
+  torchBtnTextActive: {
+    color: colors.forest,
+  },
+  busyOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: 'rgba(15, 36, 30, 0.72)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+  },
+  busyOverlayText: {
+    color: colors.surface,
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  scanHint: {
+    marginTop: 14,
+    textAlign: 'center',
+    fontSize: 14,
+    lineHeight: 20,
+    color: colors.muted,
+  },
+  retryScanBtn: {
+    marginTop: 14,
+    backgroundColor: colors.forestPrimary,
+    borderRadius: radius.md,
+    paddingVertical: 13,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
   scroll: {
     paddingHorizontal: 20,
-    paddingTop: 8,
     paddingBottom: 32,
   },
   card: {
@@ -169,7 +480,7 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   title: {
-    fontSize: 23,
+    fontSize: 22,
     fontWeight: '700',
     color: colors.ink,
   },
@@ -232,20 +543,5 @@ const styles = StyleSheet.create({
     color: colors.surface,
     fontSize: 16,
     fontWeight: '700',
-  },
-  qrNote: {
-    marginTop: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: colors.surfaceWarm,
-    padding: 12,
-    borderRadius: radius.md,
-  },
-  qrNoteText: {
-    flex: 1,
-    fontSize: 13,
-    lineHeight: 19,
-    color: colors.muted,
   },
 });

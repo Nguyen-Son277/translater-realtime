@@ -1,6 +1,6 @@
 import * as Clipboard from 'expo-clipboard';
 import { Check, Copy, Share2, X } from 'lucide-react-native';
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,

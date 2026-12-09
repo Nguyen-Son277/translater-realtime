@@ -1,5 +1,4 @@
 import { Globe2, ShieldCheck, Smartphone } from 'lucide-react-native';
-import React from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useI18n } from '../../src/i18n';

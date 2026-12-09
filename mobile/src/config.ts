@@ -21,18 +21,15 @@ export function toWebSocketBaseUrl(httpBaseUrl: string): string {
 export const API_BASE_URL = normalizeBaseUrl(process.env.EXPO_PUBLIC_API_URL);
 export const WS_BASE_URL = toWebSocketBaseUrl(API_BASE_URL);
 
-export const LANGUAGES: Record<
-  LanguageCode,
-  { name: string; short: string; nativeName: string }
-> = {
-  vi: { name: 'Tiếng Việt', short: 'VI', nativeName: 'Tiếng Việt' },
-  en: { name: 'English', short: 'EN', nativeName: 'English' },
-  ja: { name: '日本語', short: 'JA', nativeName: '日本語' },
-  ko: { name: '한국어', short: 'KO', nativeName: '한국어' },
-  zh: { name: '中文', short: 'ZH', nativeName: '中文' },
-  fr: { name: 'Français', short: 'FR', nativeName: 'Français' },
-  de: { name: 'Deutsch', short: 'DE', nativeName: 'Deutsch' },
-  es: { name: 'Español', short: 'ES', nativeName: 'Español' },
+export const LANGUAGES: Record<LanguageCode, { short: string; nativeName: string }> = {
+  vi: { short: 'VI', nativeName: 'Tiếng Việt' },
+  en: { short: 'EN', nativeName: 'English' },
+  ja: { short: 'JA', nativeName: '日本語' },
+  ko: { short: 'KO', nativeName: '한국어' },
+  zh: { short: 'ZH', nativeName: '中文' },
+  fr: { short: 'FR', nativeName: 'Français' },
+  de: { short: 'DE', nativeName: 'Deutsch' },
+  es: { short: 'ES', nativeName: 'Español' },
 };
 
 export const LANGUAGE_CODES = Object.keys(LANGUAGES) as LanguageCode[];

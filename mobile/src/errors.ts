@@ -99,6 +99,62 @@ export const errorMessages: Record<string, LocalizedEntry> = {
     en: 'Your session has expired.',
     'zh-CN': '登录会话已过期。',
   },
+  'Bạn chưa cho phép dùng micro. Hãy cấp quyền micro trong cài đặt thiết bị, rồi bấm Bắt đầu nghe để thử lại.': {
+    en: 'Microphone permission denied. Please allow microphone access in device settings, then tap Start listening to try again.',
+    'zh-CN': '您尚未允许使用麦克风。请在设备设置中开启权限后重试。',
+  },
+  'Chưa kết nối được phòng. Hãy thử lại sau.': {
+    en: 'Could not connect to the room. Please try again later.',
+    'zh-CN': '无法连接到房间，请稍后重试。',
+  },
+  'Chưa xác nhận được việc tắt micro. Đang kết nối lại; hãy bấm bắt đầu để nghe tiếp.': {
+    en: 'Could not confirm that the microphone stopped. Reconnecting; tap start to listen again.',
+    'zh-CN': '未能确认麦克风已关闭。正在重连，请点击开始继续聆听。',
+  },
+  'Micro đã dừng vì mất kết nối. Phần lời nói chưa gửi có thể bị mất; hãy nói lại sau khi kết nối và bấm bắt đầu.': {
+    en: 'The microphone stopped because the connection was lost. Unsent speech may be missing; speak again after reconnecting.',
+    'zh-CN': '由于连接断开，麦克风已停止。未发送的语音可能丢失，请重连后重新发言。',
+  },
+  'Micro đã dừng vì mạng chậm. Âm thanh chưa gửi không được phát lại; hãy kết nối lại rồi nói lại.': {
+    en: 'The microphone stopped because the network is slow. Unsent audio is not replayed; reconnect and speak again.',
+    'zh-CN': '由于网络缓慢，麦克风已停止。未发送的音频不会重放，请重连后再说一次。',
+  },
+  'Chưa mở được phiên nhận giọng nói. Hãy thử lại.': {
+    en: 'Could not open a speech recognition session. Please try again.',
+    'zh-CN': '未能开启语音识别会话，请重试。',
+  },
+  'Micro đã tạm dừng khi bạn chuyển ứng dụng hoặc khóa màn hình. Bấm bắt đầu để nghe tiếp.': {
+    en: 'The microphone paused when you switched apps or locked the screen. Tap start to keep listening.',
+    'zh-CN': '切换应用或锁屏时麦克风已暂停。请点击开始继续聆听。',
+  },
+  'Nhận giọng nói chưa sẵn sàng. Bạn có thể nhập chữ.': {
+    en: 'Speech recognition is not ready yet. You can type instead.',
+    'zh-CN': '语音识别尚未就绪，您可以先输入文字。',
+  },
+  'Micro đang được sử dụng trong một cửa sổ khác.': {
+    en: 'The microphone is currently in use on another device or tab.',
+    'zh-CN': '麦克风正在另一台设备或窗口中使用。',
+  },
+  'Phiên micro trước vẫn đang xử lý.': {
+    en: 'The previous microphone session is still finishing.',
+    'zh-CN': '上一段语音仍在处理中，请稍候。',
+  },
+  'Nhận giọng nói đang quá tải. Hãy tạm dừng rồi thử lại.': {
+    en: 'Speech recognition is overloaded. Please pause and try again.',
+    'zh-CN': '语音识别正忙，请暂停后重试。',
+  },
+  'Không nhận dạng được đoạn nói.': {
+    en: 'Could not recognize that speech segment.',
+    'zh-CN': '未能识别该段语音。',
+  },
+  'Không nhận dạng được đoạn nói. Hãy thử lại hoặc nhập chữ.': {
+    en: 'Could not recognize speech. Please try again or type instead.',
+    'zh-CN': '未能识别语音，请重试或输入文字。',
+  },
+  'Một đoạn nói trước chưa xử lý xong do quá tải. Hãy kiểm tra hội thoại và nói lại phần bị thiếu.': {
+    en: 'A previous speech segment timed out under load. Check the conversation and repeat any missing part.',
+    'zh-CN': '因系统繁忙上一段语音未能处理完成，请检查对话并补充缺失内容。',
+  },
   not_configured: {
     vi: 'Dịch thuật chưa được cấu hình.',
     en: 'Translation has not been configured.',

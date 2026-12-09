@@ -1,6 +1,5 @@
 import { Tabs } from 'expo-router';
 import { BookOpen, MessageCircleMore, UserRound } from 'lucide-react-native';
-import React from 'react';
 import { Platform } from 'react-native';
 import { useI18n } from '../../src/i18n';
 import { colors } from '../../src/theme';

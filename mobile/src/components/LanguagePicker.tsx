@@ -1,4 +1,3 @@
-import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SUPPORTED_LOCALES, useI18n } from '../i18n';
 import { colors, radius } from '../theme';

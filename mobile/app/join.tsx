@@ -13,7 +13,7 @@ import {
   QrCode,
   RefreshCw,
 } from 'lucide-react-native';
-import React, { useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,

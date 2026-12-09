@@ -1,19 +1,21 @@
+import * as Haptics from 'expo-haptics';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
   ArrowLeft,
   ArrowLeftRight,
   AudioLines,
   ChevronUp,
+  FlipVertical2,
   Link2,
-  Mic,
   RefreshCw,
   Send,
+  ShieldCheck,
   WifiOff,
+  X,
 } from 'lucide-react-native';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   FlatList,
   KeyboardAvoidingView,
   Platform,
@@ -25,12 +27,15 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../../src/auth';
+import { FaceToFaceView } from '../../src/components/FaceToFaceView';
 import { InviteModal } from '../../src/components/InviteModal';
+import { MicWaveButton } from '../../src/components/MicWaveButton';
 import { LANGUAGES } from '../../src/config';
 import { useI18n } from '../../src/i18n';
 import { buildConversationView, computePeerInfo } from '../../src/roomState';
 import { colors, radius } from '../../src/theme';
 import type { MessageItem, PartialCaption, Room, SpeakerSide } from '../../src/types';
+import { useMicrophone } from '../../src/useMicrophone';
 import { useRoom } from '../../src/useRoom';
 
 interface MessageCardProps {
@@ -100,7 +105,6 @@ function MessageCard({
     ? LANGUAGES[message.source_language]?.short
     : '';
 
-  // In remote mode, incoming peer messages highlight the translated text in user's own language.
   const highlightTranslation = !isShared && !isMine && Boolean(message.translation);
 
   return (
@@ -127,9 +131,7 @@ function MessageCard({
         <>
           <Text style={styles.msgPrimary}>{message.translation}</Text>
           <View style={styles.msgSubBlock}>
-            {sourceShort ? (
-              <Text style={styles.langTag}>{sourceShort}</Text>
-            ) : null}
+            {sourceShort ? <Text style={styles.langTag}>{sourceShort}</Text> : null}
             <Text style={styles.msgSecondary}>{message.text}</Text>
           </View>
         </>
@@ -219,10 +221,11 @@ export default function RoomScreen() {
   const roomId = Array.isArray(params.roomId) ? params.roomId[0] : params.roomId || '';
   const router = useRouter();
   const { t, formatLocale, localizeError } = useI18n();
-  const { config } = useAuth();
+  const { config, refreshConfig } = useAuth();
 
   const [draftText, setDraftText] = useState('');
   const [sharedSpeaker, setSharedSpeaker] = useState<SpeakerSide>('A');
+  const [faceToFace, setFaceToFace] = useState(false);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState('');
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -233,12 +236,14 @@ export default function RoomScreen() {
 
   const listRef = useRef<FlatList<MessageItem> | null>(null);
   const nearBottomRef = useRef(true);
+  const micEventHandlerRef = useRef<((event: Record<string, unknown>) => void) | null>(null);
 
   const handleRoomEvent = useCallback(
     (event: Record<string, unknown>) => {
       if (event.type === 'room.deleted') {
         router.replace('/(tabs)');
       }
+      micEventHandlerRef.current?.(event);
     },
     [router],
   );
@@ -254,7 +259,27 @@ export default function RoomScreen() {
     retryMessage,
     assignSpeaker,
     createInvite,
+    send,
+    sendAudio,
+    reconnect,
   } = state;
+
+  const microphone = useMicrophone({ roomId, send, sendAudio, reconnect });
+  micEventHandlerRef.current = microphone.handleEvent;
+  const { mic, level, notice, setNotice, start: startMic, stop: stopMic } = microphone;
+
+  // Poll /api/config while ASR is still warming up so the mic unlocks automatically.
+  useEffect(() => {
+    void refreshConfig();
+  }, [connection, refreshConfig]);
+
+  useEffect(() => {
+    if (config?.speech !== 'loading') return undefined;
+    const timer = setInterval(() => {
+      void refreshConfig();
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [config?.speech, refreshConfig]);
 
   const conversation = useMemo(
     () => buildConversationView(state.messages, state.partials, state.progress),
@@ -268,14 +293,27 @@ export default function RoomScreen() {
 
   const lastMessage = conversation.messages[conversation.messages.length - 1];
   useEffect(() => {
-    if (nearBottomRef.current && conversation.messages.length > 0) {
+    if (!faceToFace && nearBottomRef.current && conversation.messages.length > 0) {
       const timer = setTimeout(() => {
         listRef.current?.scrollToEnd({ animated: true });
       }, 60);
       return () => clearTimeout(timer);
     }
     return undefined;
-  }, [conversation.messages.length, lastMessage?.id, lastMessage?.version]);
+  }, [faceToFace, conversation.messages.length, lastMessage?.id, lastMessage?.version]);
+
+  const toggleMic = useCallback(() => {
+    if (mic === 'listening') {
+      void stopMic();
+    } else if (mic === 'idle') {
+      void startMic();
+    }
+  }, [mic, startMic, stopMic]);
+
+  const toggleFaceToFace = useCallback(() => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
+    setFaceToFace((prev) => !prev);
+  }, []);
 
   const handleLoadOlder = async () => {
     if (loadingOlder) return;
@@ -351,8 +389,40 @@ export default function RoomScreen() {
   }
 
   const peer = computePeerInfo(room, state.presence, connection);
-  const canInvite =
-    !peer.shared && room.side === 'A' && room.members.length < 2;
+  const canSpeak = peer.connected && config?.speech === 'ready';
+  const canInvite = !peer.shared && room.side === 'A' && room.members.length < 2;
+
+  if (peer.shared && faceToFace) {
+    return (
+      <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
+        <FaceToFaceView
+          room={room}
+          messages={conversation.messages}
+          partials={activePartials}
+          connected={peer.connected}
+          canSpeak={canSpeak}
+          speechStatus={config?.speech}
+          mic={mic}
+          level={level}
+          notice={notice}
+          onDismissNotice={() => setNotice('')}
+          onToggleMic={toggleMic}
+          onExit={toggleFaceToFace}
+          onRetry={retryMessage}
+          onAssign={assignSpeaker}
+        />
+      </SafeAreaView>
+    );
+  }
+
+  const micHint =
+    mic === 'listening'
+      ? t('room.micListening')
+      : config?.speech === 'loading'
+        ? t('room.speechPreparing')
+        : config?.speech === 'disabled' || config?.speech === 'error'
+          ? t('room.speechUnavailable')
+          : t('room.speechPrompt');
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
@@ -403,7 +473,19 @@ export default function RoomScreen() {
               </Text>
             </View>
 
-            {canInvite ? (
+            {peer.shared ? (
+              <Pressable
+                onPress={toggleFaceToFace}
+                style={({ pressed }) => [
+                  styles.faceBtn,
+                  pressed && styles.faceBtnPressed,
+                ]}
+                accessibilityLabel={t('room.faceToFace')}
+              >
+                <FlipVertical2 size={15} color={colors.forestPrimary} />
+                <Text style={styles.faceBtnText}>180°</Text>
+              </Pressable>
+            ) : canInvite ? (
               <Pressable
                 onPress={() => void handleOpenInvite()}
                 style={({ pressed }) => [
@@ -552,10 +634,32 @@ export default function RoomScreen() {
           </View>
         ) : null}
 
+        {notice ? (
+          <View style={styles.noticeBanner}>
+            <Text style={styles.noticeText}>{localizeError(notice)}</Text>
+            <Pressable onPress={() => setNotice('')} hitSlop={8}>
+              <X size={16} color={colors.warning} />
+            </Pressable>
+          </View>
+        ) : null}
+
         <View style={styles.composerWrap}>
-          {sendError ? (
-            <Text style={styles.composerError}>{sendError}</Text>
-          ) : null}
+          {sendError ? <Text style={styles.composerError}>{sendError}</Text> : null}
+
+          <View style={styles.micBar}>
+            <MicWaveButton
+              mic={mic}
+              level={level}
+              canSpeak={canSpeak}
+              onPress={toggleMic}
+            />
+            <View style={styles.micMetaRow}>
+              <ShieldCheck size={13} color={colors.mutedLight} />
+              <Text style={styles.micMetaText} numberOfLines={1}>
+                {micHint}
+              </Text>
+            </View>
+          </View>
 
           {peer.shared ? (
             <View style={styles.speakerSwitchRow}>
@@ -598,18 +702,6 @@ export default function RoomScreen() {
           ) : null}
 
           <View style={styles.inputRow}>
-            <Pressable
-              onPress={() =>
-                Alert.alert(t('room.micPhase3Title'), t('room.micPhase3Body'), [
-                  { text: t('common.close') },
-                ])
-              }
-              style={styles.micBtn}
-              hitSlop={4}
-            >
-              <Mic size={20} color={colors.forestPrimary} />
-            </Pressable>
-
             <TextInput
               value={draftText}
               onChangeText={setDraftText}
@@ -749,6 +841,25 @@ const styles = StyleSheet.create({
   connTextOffline: {
     color: colors.warning,
   },
+  faceBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: colors.jadeSoft,
+    borderWidth: 1,
+    borderColor: '#BFE4D9',
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: radius.pill,
+  },
+  faceBtnPressed: {
+    opacity: 0.75,
+  },
+  faceBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.forest,
+  },
   inviteBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -834,7 +945,7 @@ const styles = StyleSheet.create({
   feedContent: {
     paddingHorizontal: 14,
     paddingTop: 12,
-    paddingBottom: 16,
+    paddingBottom: 14,
     gap: 10,
   },
   feedEmpty: {
@@ -1085,12 +1196,31 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     marginTop: 2,
   },
+  noticeBanner: {
+    marginHorizontal: 12,
+    marginBottom: 8,
+    backgroundColor: colors.warningBg,
+    borderRadius: radius.md,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  noticeText: {
+    flex: 1,
+    fontSize: 13,
+    lineHeight: 19,
+    color: colors.warning,
+    fontWeight: '500',
+  },
   composerWrap: {
     backgroundColor: colors.surfaceTint,
     borderTopWidth: 1,
     borderTopColor: colors.borderSoft,
     paddingHorizontal: 12,
-    paddingTop: 8,
+    paddingTop: 10,
     paddingBottom: 10,
     gap: 8,
   },
@@ -1098,6 +1228,19 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: colors.dangerText,
     paddingHorizontal: 4,
+  },
+  micBar: {
+    alignItems: 'center',
+    gap: 6,
+  },
+  micMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  micMetaText: {
+    fontSize: 12,
+    color: colors.muted,
   },
   speakerSwitchRow: {
     flexDirection: 'row',
@@ -1142,30 +1285,22 @@ const styles = StyleSheet.create({
     alignItems: 'flex-end',
     gap: 8,
   },
-  micBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: radius.pill,
-    backgroundColor: colors.jadeSoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   textInput: {
     flex: 1,
-    minHeight: 44,
-    maxHeight: 110,
+    minHeight: 42,
+    maxHeight: 100,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.surface,
     borderRadius: radius.lg,
     paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingVertical: 9,
     fontSize: 15,
     color: colors.ink,
   },
   sendBtn: {
-    width: 44,
-    height: 44,
+    width: 42,
+    height: 42,
     borderRadius: radius.pill,
     backgroundColor: colors.forestPrimary,
     alignItems: 'center',

@@ -1,5 +1,5 @@
 import { Eye, EyeOff } from 'lucide-react-native';
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
 import { colors, radius } from '../theme';
 

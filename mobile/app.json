@@ -37,6 +37,15 @@
           "cameraPermission": "Cho phép Transqora dùng camera để quét mã QR tham gia phòng hội thoại.",
           "recordAudioAndroid": false
         }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Cho phép Transqora dùng micro để nhận dạng giọng nói và dịch hội thoại trực tiếp. Âm thanh không được lưu lại.",
+          "recordAudioAndroid": true,
+          "enableBackgroundRecording": false,
+          "enableBackgroundPlayback": false
+        }
       ]
     ]
   }

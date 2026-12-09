@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router';
 import { ArrowRight, Link2, LockKeyhole } from 'lucide-react-native';
-import React, { useState } from 'react';
+import { useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
